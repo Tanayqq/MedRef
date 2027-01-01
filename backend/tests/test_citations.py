@@ -26,6 +26,7 @@ def test_citation_post_processing():
         embedding_model=None,
         cross_encoder=None
     )
+    usecase._build_context = mock_build_context.__get__(usecase, ProcessClinicalQueryUseCase)
     
     # Mock citations list (from context)
     mock_citations = [
@@ -127,7 +128,5 @@ def mock_build_context(self, query):
         "detected_sections": []
     }, cmap
     
-ProcessClinicalQueryUseCase._build_context = mock_build_context
-
 if __name__ == "__main__":
     test_citation_post_processing()
