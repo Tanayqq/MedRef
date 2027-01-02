@@ -1245,16 +1245,18 @@ class ProcessClinicalQueryUseCase:
         return context_str, citations, final_docs, retrieve_time, confidence, retrieval_stats, citation_map
 
     def _build_prompt(self, context_str: str, question: str, mode: str = "DRUG_CHAT", rule_decisions: Dict[str, Any] = None) -> str:
-        is_scenario_mode = mode and mode.upper() in ["INTERACTION_CHECK", "PATIENT_SCENARIO", "CLINICAL_GUIDELINE"]
+        # Under a rule report the AI only adds label facts: a second verdict table could contradict the first
+        is_scenario_mode = mode and mode.upper() in ["INTERACTION_CHECK", "PATIENT_SCENARIO", "CLINICAL_GUIDELINE"] and not self._shows_rule_report(question, rule_decisions)
         is_disease_mode = mode and mode.upper() in ["DISEASE_CHAT", "RESEARCH_LITERATURE", "SYMPTOM_CHAT"]
         
         rule_directives = ""
-        if rule_decisions and rule_decisions.get("decisions"):
+        findings = {med: info for med, info in ((rule_decisions or {}).get("decisions") or {}).items() if info.get("action") != "NOT CHECKED"}
+        if findings:
             rule_directives = "\n----------------------------------------------------\nDETERMINISTIC CLINICAL RULE ENGINE CALCULATIONS\n----------------------------------------------------\n"
             rule_directives += "The backend Clinical Rule Engine has calculated mandatory medication decisions based on patient labs/interactions:\n"
-            for med, info in rule_decisions["decisions"].items():
+            for med, info in findings.items():
                 rule_directives += f" - {med}: Action = {info['action']} | Clinical Reason = {info['reason']}\n"
-            rule_directives += "\nCRITICAL DIRECTIVE: In Section 2 table, you MUST use the EXACT Action calculated above for each drug. Synthesize the narrative explanation and citation from retrieved context.\n"
+            rule_directives += "\nCRITICAL DIRECTIVE: In Section 2 table, you MUST use the EXACT Action calculated above for each of these drugs. Synthesize the narrative explanation and citation from retrieved context.\n"
 
         if rule_decisions and rule_decisions.get("major_interactions"):
             rule_directives += "\n----------------------------------------------------\nMANDATORY DRUG INTERACTIONS (Section 3)\n----------------------------------------------------\n"
@@ -1279,14 +1281,14 @@ class ProcessClinicalQueryUseCase:
             for ix in rule_decisions["major_interactions"]:
                 major_interactions_md += f"* **{ix['pair']}** ({ix['severity']}): {ix['mechanism']}\n"
         else:
-            major_interactions_md = "None identified in context."
+            major_interactions_md = "[List every clinically significant interaction in the documents, with citations. If there are none, write: Not found in available sources.]"
 
         mandatory_monitoring_md = ""
         if rule_decisions and rule_decisions.get("mandatory_monitoring"):
             for m in rule_decisions["mandatory_monitoring"]:
                 mandatory_monitoring_md += f"* {m}\n"
         else:
-            mandatory_monitoring_md = "Routine clinical monitoring as clinically indicated."
+            mandatory_monitoring_md = "[List the monitoring the documents call for, with citations. If there is none, write: Not found in available sources.]"
 
         if is_scenario_mode:
             return f"""Context:
@@ -1312,7 +1314,10 @@ PRIORITY RULE #2: MEDICATION COMPLETENESS
 ----------------------------------------------------
 You MUST evaluate EVERY medication individually.
 For EVERY medication listed by the user, produce EXACTLY ONE action.
-Allowed actions: CONTINUE, HOLD, STOP, REDUCE DOSE, INCREASE DOSE.
+Allowed actions: CONTINUE, HOLD, STOP, REDUCE DOSE, INCREASE DOSE, NOT ENOUGH INFORMATION.
+Use CONTINUE only when a cited document supports it for the details this question gives.
+If a value that matters (such as eGFR or potassium) is not in the question, use NOT ENOUGH INFORMATION and name what is missing. Never assume a normal value.
+Never call a medication safe because nothing against it was retrieved.
 Never omit a medication.
 
 ----------------------------------------------------
@@ -1344,7 +1349,7 @@ You MUST output using this EXACT structure:
 
 ### 2. Medication-by-Medication Review
 | Medication | Action | Reason | Citation |
-[Include EXACTLY ONE row for EVERY medication listed in the prompt. Allowed actions: CONTINUE, HOLD, STOP, REDUCE DOSE, INCREASE DOSE.]
+[Include EXACTLY ONE row for EVERY medication listed in the prompt. Allowed actions: CONTINUE, HOLD, STOP, REDUCE DOSE, INCREASE DOSE, NOT ENOUGH INFORMATION.]
 
 ### 3. Major Drug Interactions
 {major_interactions_md}
@@ -1356,7 +1361,7 @@ You MUST output using this EXACT structure:
 [Review medications affecting Potassium, Sodium, Magnesium, Creatinine.]
 
 ### 6. Guideline Recommendations
-[Synthesize GDMT cardiorenal guidelines relevant to active conditions. If no specific guideline chunks exist, state: 'Class 1A GDMT recommendations apply for HFrEF/CKD cardiorenal management per ACC/AHA 2024 & KDIGO 2024.']
+[Guideline recommendations found in the documents, with citations. If there are none, write: Not found in available sources.]
 
 ### 7. Required Monitoring
 {mandatory_monitoring_md}
@@ -1596,6 +1601,15 @@ CRITICAL RULES:
         }
 
     @staticmethod
+    def _shows_rule_report(question_text: str, rule_decisions: Optional[Dict[str, Any]]) -> bool:
+        """The 8-section report shows what the built-in rules found. With no finding, the AI's cited answer stands alone."""
+        found = rule_decisions or {}
+        return any(w in question_text.lower() for w in ("patient", "male")) and bool(
+            found.get("immediate_dangers") or found.get("major_interactions")
+            or any(d.get("action") != "NOT CHECKED" for d in found.get("decisions", {}).values())
+        )
+
+    @staticmethod
     def _sanitize_clinical_markdown_response(
         answer_text: str,
         rule_decisions: Optional[Dict[str, Any]],
@@ -1819,8 +1833,7 @@ CRITICAL RULES:
                     p_facts = {
                         "is_pregnant": True if "pregnant" in question_text.lower() else False,
                         "has_afib": True if any(w in question_text.lower() for w in ["afib", "atrial fibrillation", "arrhythmia", "rhythm"]) else False,
-                        "egfr": (rule_decisions or {}).get("labs", {}).get("egfr", 30.0),
-                        "potassium": (rule_decisions or {}).get("labs", {}).get("potassium", 4.0)
+                        **(rule_decisions or {}).get("labs", {})
                     }
 
                     contract = ClaimContract(
@@ -1913,17 +1926,13 @@ CRITICAL RULES:
             # Strict No-Fallback Policy: If no verified chunk passed ClaimContract verification for this drug, return empty string (Evidence Unavailable)
             return ""
 
-        # In patient scenarios, ALWAYS format the 8 sections even if the rule engine found no drugs
-        is_patient_scenario = True if "patient" in question_text.lower() or "male" in question_text.lower() or "female" in question_text.lower() else False
-
-        if is_patient_scenario:
+        if ProcessClinicalQueryUseCase._shows_rule_report(question_text, rule_decisions):
             # --------------------------------------------------------------------
             # DETERMINISTIC 8-SECTION CLINICAL RESPONSE ASSEMBLY
             # --------------------------------------------------------------------
             
-            # ---- Helper: derive lab values from rule_decisions for fallback text ----
-            _egfr = (rule_decisions or {}).get("labs", {}).get("egfr", 23.0)
-            _k    = (rule_decisions or {}).get("labs", {}).get("potassium", 6.2)
+            _egfr = rule_decisions.get("labs", {}).get("egfr")
+            _k    = rule_decisions.get("labs", {}).get("potassium")
 
             # SECTION 1: Immediate Life-Threatening Problems — built from rule_decisions
             sec1_bullets = []
@@ -1931,7 +1940,7 @@ CRITICAL RULES:
                 for danger in rule_decisions.get("immediate_dangers", []):
                     sec1_bullets.append(f"- {danger}")
             if not sec1_bullets:
-                sec1_bullets.append("- No immediate life-threatening metabolic or medication hazards identified.")
+                sec1_bullets.append("- The built-in rules found none. They cover a limited set of drugs and lab values.")
             sec1_text = f"**1. Immediate Life-Threatening Problems**\n" + "\n".join(sec1_bullets) + "\n\n"
 
             # SECTION 2: Medication-by-Medication Review Table — built from rule_decisions
@@ -1940,7 +1949,7 @@ CRITICAL RULES:
             if decisions_map:
                 for r_key, r_info in decisions_map.items():
                     cit = get_citation_for_drug(r_key)
-                    cit_disp = cit if cit else "Evidence Unavailable"
+                    cit_disp = "-" if r_info["action"] == "NOT CHECKED" else (cit or "Evidence Unavailable")
                     reason_escaped = r_info['reason'].replace('|', '/')
                     table_rows.append(f"| {r_key} | {r_info['action']} | {reason_escaped} | {cit_disp} |")
             else:
@@ -1955,7 +1964,7 @@ CRITICAL RULES:
                     cit_tag = get_citation_for_drug(d1)
                     sec3_text += f"- **{ix['pair']}** ({ix['severity']}): {ix['mechanism']} {cit_tag}\n"
             else:
-                sec3_text += "- No major interactions identified by the deterministic rule engine.\n"
+                sec3_text += "- The built-in rules found none. They cover a limited set of drug pairs, so check the label evidence too.\n"
             sec3_text += "\n"
 
             # SECTION 4: Renal Dosing Issues — built from decisions_map (REDUCE DOSE / STOP entries)
@@ -1966,12 +1975,17 @@ CRITICAL RULES:
                         kw in r_info['reason'].lower() for kw in ["egfr", "renal", "ckd", "creatinine"]
                     ):
                         renal_rows.append(f"- **{r_key}**: {r_info['action']} — {r_info['reason']}")
-            sec4_body = "\n".join(renal_rows) if renal_rows else "- No specific renal dose adjustments required based on current eGFR."
+            sec4_body = "\n".join(renal_rows) if renal_rows else (
+                "- No eGFR was read from the question, so kidney dosing was not checked." if _egfr is None
+                else f"- No built-in kidney dosing rule matched at eGFR {_egfr} mL/min. Check each label."
+            )
             sec4_text = f"**4. Renal Dosing Issues**\n{sec4_body}\n\n"
 
             # SECTION 5: Electrolyte Issues — derived from labs
             elec_bullets = []
-            if _k >= 6.0:
+            if _k is None:
+                elec_bullets.append("- No potassium value was read from the question, so potassium was not checked.")
+            elif _k >= 6.0:
                 elec_bullets.append(f"- **Severe Hyperkalemia** (K+ = {_k} mEq/L): Hold all potassium-retaining agents. Target K+ < 5.0 mEq/L before restarting MRAs.")
             elif _k >= 5.5:
                 elec_bullets.append(f"- **Hyperkalemia** (K+ = {_k} mEq/L): Hold Spironolactone and potassium-retaining agents. Recheck daily.")
@@ -1990,8 +2004,12 @@ CRITICAL RULES:
                     if e_drug == "General Clinical Evidence" and ("guideline" in e_sec or e_sec == "guideline recommendations"):
                         guideline_cid = cid
                         break
-            guide_cit = f"[{guideline_cid}]" if guideline_cid else ""
-            sec6_text = f"**6. Guideline Recommendations**\nClass 1A GDMT recommendations apply for HFrEF/CKD cardiorenal management per ACC/AHA 2024 & KDIGO 2024. {guide_cit}\n\n"
+            if guideline_cid:
+                # Quote the passage itself, so the citation supports what is written
+                sec6_body = f"- {' '.join(citation_map.entries[guideline_cid].text.split())[:400]} [{guideline_cid}]"
+            else:
+                sec6_body = "- No matching guideline passage was found for this question."
+            sec6_text = f"**6. Guideline Recommendations**\n{sec6_body}\n\n"
 
             # SECTION 7: Required Monitoring — header and content on separate lines
             sec7_lines = ["**7. Required Monitoring**", ""]
@@ -2009,32 +2027,23 @@ CRITICAL RULES:
             _stop_drugs  = [k for k, v in (decisions_map or {}).items() if v['action'] == 'STOP']
             _hold_drugs  = [k for k, v in (decisions_map or {}).items() if v['action'] == 'HOLD']
             _reduce_drugs = [k for k, v in (decisions_map or {}).items() if v['action'] == 'REDUCE DOSE']
-            _cont_drugs  = [k for k, v in (decisions_map or {}).items() if v['action'] == 'CONTINUE']
+            _unchecked_drugs = [k for k, v in (decisions_map or {}).items() if v['action'] == 'NOT CHECKED']
             sec8_parts = []
             if _stop_drugs:   sec8_parts.append(f"**Immediately stop**: {', '.join(_stop_drugs)}.")
             if _hold_drugs:   sec8_parts.append(f"**Temporarily hold**: {', '.join(_hold_drugs)}.")
             if _reduce_drugs: sec8_parts.append(f"**Reduce dose**: {', '.join(_reduce_drugs)}.")
-            if _cont_drugs:   sec8_parts.append(f"**Continue**: {', '.join(_cont_drugs)} with close surveillance.")
-            sec8_body = " ".join(sec8_parts) if sec8_parts else (
-                "Patient with HFrEF, CKD Stage 4, T2D, and AFib requires urgent medication review. "
-                "Stop Metformin (MALA risk). Hold Clarithromycin, Spironolactone. Reduce Digoxin and Warfarin doses. "
-                "Continue Empagliflozin, Metoprolol, Amiodarone with close monitoring."
-            )
+            if _unchecked_drugs: sec8_parts.append(f"**Not checked by a built-in rule**: {', '.join(_unchecked_drugs)}.")
+            sec8_body = " ".join(sec8_parts) or "See the hazards and interactions above."
             sec8_text = f"**8. Overall Clinical Summary**\n{sec8_body}\n"
 
-            answer_text = sec1_text + sec2_text + sec3_text + sec4_text + sec5_text + sec6_text + sec7_text + sec8_text
+            answer_text = (
+                sec1_text + sec2_text + sec3_text + sec4_text + sec5_text + sec6_text + sec7_text + sec8_text
+                + "\n**From the drug labels (AI summary):**\n\n" + answer_text
+            )
 
         answer_text = regex.sub(r'#{3,4}\s*[0-9]+\.\s*(?=#{3,4}\s*[0-9]+\.)', '', answer_text)
         answer_text = regex.sub(r'\n{3,}', '\n\n', answer_text).strip()
         
-        # Lab Fact Consistency Guard — enforce exact lab values from prompt
-        k_in_prompt = regex.search(r'(?:potassium|k\+?)(?:\s*\([^\)]*\))?\s*(?:[=:|]|is|level|of)?\s*([0-9]+(?:\.[0-9]+)?)', question_text.lower())
-        if k_in_prompt:
-            p_val = k_in_prompt.group(1)
-            answer_text = regex.sub(r'K\+\s*=\s*(?:4\.2|5\.0|3\.5)', f'K+ = {p_val}', answer_text)
-            if float(p_val) >= 5.5:
-                answer_text = regex.sub(r'Serum K\+\s*=\s*4\.2\s*mEq/L\s*\(Normal range:[^\)]+\)\.?', f'Hyperkalemia (K+ = {p_val} mEq/L): Hold Spironolactone and all potassium-retaining agents.', answer_text)
-
         # Compute Groundedness — claim-level ratio (cited claims / total claims)
         import re as _re
         _lines = [line.strip() for line in (answer_text or "").split('\n') if line.strip()]
@@ -2221,15 +2230,19 @@ CRITICAL RULES:
             line = cleaned_num if cleaned_num else line
 
             if line_str.startswith("#"):
-                # Check if next non-empty line is another header or EOF
+                # Keep a header that has content under it, its sub-headers included ("### Warfarin" above "#### Warnings")
+                level = len(line_str) - len(line_str.lstrip("#"))
                 next_is_content = False
                 for j in range(i + 1, len(clean_lines)):
                     nxt = clean_lines[j].strip()
                     nxt_num = regex.sub(r'^(?:[0-9]+\.[\s]*)+$', '', nxt).strip()
                     if nxt_num:
-                        if not nxt_num.startswith("#"):
+                        if nxt_num.startswith("#"):
+                            if len(nxt_num) - len(nxt_num.lstrip("#")) <= level:
+                                break
+                        else:
                             next_is_content = True
-                        break
+                            break
                 if not next_is_content:
                     continue
             final_lines.append(line)
@@ -2782,6 +2795,8 @@ CRITICAL RULES:
         final_remapping = None
         final_validation_errors = None
         total_llm_time = 0.0
+        previous_answer = None
+        generation_failed = False
         
         for attempt in range(1, max_attempts + 1):
             start_llm = time.time()
@@ -2795,17 +2810,18 @@ CRITICAL RULES:
                     answer_text = self.llm.generate(fallback_prompt)
                 except Exception as fallback_err:
                     logger.error("llm_fallback_generation_failed", error=str(fallback_err))
-                    answer_text = (
-                        "### ⚠️ LLM Generation Service Temporarily Rate Limited\n\n"
-                        "Our AI text generation provider is currently experiencing high demand or rate limits.\n\n"
-                        "**Retrieved & Grounded Clinical Evidence**:\n"
-                        "All DailyMed and FDA evidence for your query was successfully retrieved and validated by the vector engine.\n\n"
-                        "**Action Required**:\n"
-                        "Please click **Ask MedRef** again in 10-15 seconds to generate the full clinical report."
+                    generation_failed = True
+                    # A failed retry must not throw away the answer the first attempt gave
+                    answer_text = previous_answer or (
+                        "### ⚠️ No AI answer\n\n"
+                        "The AI service did not answer, so this question has not been checked against the drug labels. "
+                        "Please try again in a minute, or read the official label."
                     )
 
             llm_time = time.time() - start_llm
             total_llm_time += llm_time
+            previous_answer = answer_text
+            last_attempt = generation_failed or attempt == max_attempts
             
             logger.info(
                 "raw_llm_output",
@@ -2828,10 +2844,10 @@ CRITICAL RULES:
             coverage = self._compute_citation_coverage(sanitized_answer)
             logger.info("citation_coverage_check", attempt=attempt, coverage=round(coverage, 2))
 
-            # Post-process & validate on the sanitized answer
+            # Post-process & validate (this sanitizes the raw answer itself, so the rule report is added once)
             citations_copy = [c.model_copy() for c in citations]
             processed_answer, processed_citations, remapping, validation_errors = self._post_process_and_validate(
-                sanitized_answer, citations_copy, citation_map, drug_aliases_map=drug_aliases_map, question_text=query.question, rule_decisions=rule_decisions
+                answer_text, citations_copy, citation_map, drug_aliases_map=drug_aliases_map, question_text=query.question, rule_decisions=rule_decisions
             )
             
             # Programmatic Post-Generation Medication Completeness Validation
@@ -2840,17 +2856,17 @@ CRITICAL RULES:
                 err_msg = f"Programmatic Validation Warning: Omitted prescribed medications: {', '.join(missing_drugs)}"
                 validation_errors.append(err_msg)
                 logger.warning("medication_completeness_failed", attempt=attempt, missing_drugs=missing_drugs)
-                if attempt < max_attempts:
+                if not last_attempt:
                     prompt += f"\n\n[CRITICAL POST-GENERATION VALIDATION FAILURE]: Your previous attempt omitted these prescribed medications: {', '.join(missing_drugs)}. You MUST evaluate EVERY drug in the prompt and include a row for each in Section 2 table!"
                     continue
             
-            if coverage >= 0.95 or is_non_drug_mode or attempt == max_attempts:
+            if coverage >= 0.95 or is_non_drug_mode or last_attempt:
                 final_answer_text = processed_answer
                 final_citations = processed_citations
                 final_remapping = remapping
                 final_validation_errors = validation_errors
                 
-                if coverage < 0.95 and attempt == max_attempts:
+                if coverage < 0.95 and last_attempt:
                     logger.warning(
                         "citation_coverage_failed_after_retry",
                         coverage=round(coverage, 2),
@@ -2987,16 +3003,6 @@ CRITICAL RULES:
                 if not coverage_dict[s]:
                     if any(kw in sec_text for kw in keywords):
                         coverage_dict[s] = True
-
-        # 2. In patient scenarios / rule-engine runs, rule decisions guarantee coverage for safety & monitoring sections
-        if is_non_drug_mode or rule_decisions:
-            coverage_dict["Contraindications"] = True
-            coverage_dict["Warnings"] = True
-            coverage_dict["Drug Interactions"] = True
-            coverage_dict["Renal"] = True
-            coverage_dict["Hepatic"] = True
-            coverage_dict["Indications"] = True
-            coverage_dict["Mechanism"] = True
 
         covered_count = sum(1 for s in all_sections if coverage_dict[s])
         clinical_coverage = {

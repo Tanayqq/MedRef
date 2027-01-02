@@ -1,11 +1,16 @@
 """
 MedRef Clinical Rule Engine v5.5
 Deterministic Rule-Based Clinical Decision Engine
-Calculates explicit actions (STOP, HOLD, REDUCE DOSE, CONTINUE, INCREASE DOSE)
-and safety requirements prior to LLM narrative generation.
+Calculates explicit actions (STOP, HOLD, REDUCE DOSE) and safety requirements prior to LLM
+narrative generation. It only reports hazards: a drug without one is NOT CHECKED, never "safe".
 """
 
 from typing import Dict, List, Any, Optional
+
+NOT_CHECKED = {
+    "action": "NOT CHECKED",
+    "reason": "No built-in rule matches the details given. This does not mean it is safe."
+}
 
 class ClinicalRuleEngine:
     @staticmethod
@@ -26,19 +31,23 @@ class ClinicalRuleEngine:
         q_lower = question_text.lower()
         
         # Extract lab values from prompt if not explicitly provided
-        labs = patient_labs or {}
+        labs = dict(patient_labs or {})
         if "egfr" not in labs:
-            egfr_match = regex.search(r'(?:egfr|gfr)(?:\s*\([^\)]*\))?\s*(?:[=:|]|is|level|of)?\s*([0-9]+(?:\.[0-9]+)?)', q_lower)
+            egfr_match = regex.search(r'(?:egfr|gfr)(?:\s*\([^\)]*\))?(?:\s*(?:[=:|]|is|level|of)(?![a-z]))*\s*([0-9]+(?:\.[0-9]+)?)', q_lower)
             if egfr_match:
                 labs["egfr"] = float(egfr_match.group(1))
                 
         if "potassium" not in labs and "k" not in labs:
-            k_match = regex.search(r'(?:potassium|k\+?)(?:\s*\([^\)]*\))?\s*(?:[=:|]|is|level|of)?\s*([0-9]+(?:\.[0-9]+)?)', q_lower)
+            # Not "week 6", "vitamin K 10 mg" or "potassium 20 mEq" (a dose)
+            k_match = regex.search(r'(?:potassium|(?<!vitamin )\bk)\+?(?:\s*\([^\)]*\))?(?:\s*(?:[=:|]|is|level|of)(?![a-z]))*\s*([0-9]+(?:\.[0-9]+)?)(?![0-9.]*\s*(?:mg|meq(?!\s*/)))', q_lower)
             if k_match:
                 labs["potassium"] = float(k_match.group(1))
                 
-        potassium = labs.get("potassium") or labs.get("k", 4.2)
-        egfr = labs.get("egfr", 60.0)
+        if "k" in labs:
+            labs["potassium"] = labs.pop("k")
+        # NaN: every comparison with it is False, so no rule fires on a value nobody gave
+        potassium = labs.get("potassium", float("nan"))
+        egfr = labs.get("egfr", float("nan"))
         
         med_decisions: Dict[str, Dict[str, str]] = {}
         major_interactions: List[Dict[str, str]] = []
@@ -47,6 +56,8 @@ class ClinicalRuleEngine:
 
         # Track active drugs
         has_drug = lambda name: any(name in d.lower() for d in detected_drugs) or (name in q_lower)
+
+        named = lambda *names: next(n for n in names if has_drug(n)).capitalize()
 
         is_pregnant = any(w in q_lower for w in ["pregnant", "pregnancy", "gestation"])
 
@@ -97,10 +108,7 @@ class ClinicalRuleEngine:
                     "reason": f"Advanced CKD (eGFR {egfr} mL/min). Reduce dose to 12.5mg-25mg every other day with frequent K+ monitoring."
                 }
             else:
-                med_decisions[mra_name] = {
-                    "action": "CONTINUE",
-                    "reason": "GDMT Class 1A recommendation for HFrEF/CKD. Monitor K+ and serum creatinine."
-                }
+                med_decisions[mra_name] = NOT_CHECKED
 
         # Metformin
         if has_drug("metformin"):
@@ -115,10 +123,7 @@ class ClinicalRuleEngine:
                     "reason": f"eGFR {egfr} mL/min requires maximum 1000mg/day limit and close renal monitoring."
                 }
             else:
-                med_decisions["Metformin XR"] = {
-                    "action": "CONTINUE",
-                    "reason": "First-line glycemic control. Safe at current renal function."
-                }
+                med_decisions["Metformin XR"] = NOT_CHECKED
 
         # Sacubitril/Valsartan (Entresto)
         if has_drug("sacubitril") or has_drug("entresto") or has_drug("valsartan"):
@@ -133,10 +138,7 @@ class ClinicalRuleEngine:
                     "reason": f"eGFR {egfr} mL/min is not an absolute contraindication, but requires starting at low dose (24/26mg BID) with close renal/K+ monitoring."
                 }
             else:
-                med_decisions["Sacubitril/Valsartan"] = {
-                    "action": "CONTINUE",
-                    "reason": "GDMT preferred first-line ARNI for HFrEF mortality reduction."
-                }
+                med_decisions["Sacubitril/Valsartan"] = NOT_CHECKED
 
         # Digoxin
         if has_drug("digoxin"):
@@ -146,17 +148,11 @@ class ClinicalRuleEngine:
                     "reason": "Amiodarone inhibits P-gp, increasing serum Digoxin concentrations by 70-100%. Reduce Digoxin dose by 50% immediately; target trough 0.5-0.9 ng/mL."
                 }
             else:
-                med_decisions["Digoxin"] = {
-                    "action": "CONTINUE",
-                    "reason": "Symptom control in HFrEF / AFib. Monitor serum levels and heart rate."
-                }
+                med_decisions["Digoxin"] = NOT_CHECKED
 
         # Amiodarone
         if has_drug("amiodarone"):
-            med_decisions["Amiodarone"] = {
-                "action": "CONTINUE",
-                "reason": "Rhythm control in AFib/ventricular arrhythmia. Monitor LFTs, thyroid, PFTs, and ECG QTc."
-            }
+            med_decisions["Amiodarone"] = NOT_CHECKED
 
         # Clarithromycin
         if has_drug("clarithromycin"):
@@ -171,10 +167,7 @@ class ClinicalRuleEngine:
                     "reason": "Inhibits CYP2C9 metabolism of Warfarin, causing major INR surge and bleeding risk. Monitor INR closely."
                 }
             else:
-                med_decisions["Clarithromycin"] = {
-                    "action": "CONTINUE",
-                    "reason": "Short-term antimicrobial therapy. Monitor for CYP3A4 interactions."
-                }
+                med_decisions["Clarithromycin"] = NOT_CHECKED
 
         # Atorvastatin
         if has_drug("atorvastatin") or has_drug("simvastatin"):
@@ -185,10 +178,7 @@ class ClinicalRuleEngine:
                     "reason": "Temporarily hold statin therapy while on Clarithromycin to prevent CYP3A4-mediated rhabdomyolysis."
                 }
             else:
-                med_decisions[stat_name] = {
-                    "action": "CONTINUE",
-                    "reason": "Cardiovascular risk reduction. Safe at current hepatic/renal status."
-                }
+                med_decisions[stat_name] = NOT_CHECKED
 
         # Warfarin
         if has_drug("warfarin"):
@@ -198,17 +188,11 @@ class ClinicalRuleEngine:
                     "reason": "CYP2C9/P-gp inhibition by concurrent Amiodarone/Clarithromycin increases INR and bleeding risk. Reduce dose and check INR in 3-5 days."
                 }
             else:
-                med_decisions["Warfarin"] = {
-                    "action": "CONTINUE",
-                    "reason": "Anticoagulation for stroke prevention. Maintain target INR 2.0-3.0."
-                }
+                med_decisions["Warfarin"] = NOT_CHECKED
 
         # Metoprolol Succinate
         if has_drug("metoprolol"):
-            med_decisions["Metoprolol Succinate"] = {
-                "action": "CONTINUE",
-                "reason": "GDMT Class 1A mortality-reducing beta-blocker in stable HFrEF. Monitor HR and AV conduction due to concurrent Amiodarone/Digoxin."
-            }
+            med_decisions["Metoprolol Succinate"] = NOT_CHECKED
 
         # Empagliflozin / Dapagliflozin
         if has_drug("empagliflozin") or has_drug("dapagliflozin") or has_drug("canagliflozin"):
@@ -219,10 +203,7 @@ class ClinicalRuleEngine:
                     "reason": "CONTRAINDICATED IN PREGNANCY (2nd/3rd Trimester). Discontinue SGLT2 inhibitors due to risk of adverse renal pelvic and tubule dilatation in fetus."
                 }
             else:
-                med_decisions[sglt2_name] = {
-                    "action": "CONTINUE",
-                    "reason": "GDMT Class 1A cardiorenal protection in HFrEF and CKD (indicated down to eGFR 20 mL/min)."
-                }
+                med_decisions[sglt2_name] = NOT_CHECKED
 
         # Colchicine
         if has_drug("colchicine"):
@@ -237,10 +218,7 @@ class ClinicalRuleEngine:
                     "reason": f"Advanced CKD (eGFR {egfr} mL/min). Reduce colchicine dose by 50% or extend dosing interval."
                 }
             else:
-                med_decisions["Colchicine"] = {
-                    "action": "CONTINUE",
-                    "reason": "Gout management. Monitor for muscular pain or gastrointestinal symptoms."
-                }
+                med_decisions["Colchicine"] = NOT_CHECKED
 
         # Fluconazole
         if has_drug("fluconazole"):
@@ -250,10 +228,7 @@ class ClinicalRuleEngine:
                     "reason": "Strong P-gp/CYP3A4 inhibitor causing colchicine accumulation in CKD. Consider alternative antifungal (e.g. Echinocandin or Nystatin) to prevent severe toxicity."
                 }
             else:
-                med_decisions["Fluconazole"] = {
-                    "action": "CONTINUE",
-                    "reason": "Short-term antifungal therapy. Monitor liver function tests and QTc interval."
-                }
+                med_decisions["Fluconazole"] = NOT_CHECKED
 
         # Allopurinol
         if has_drug("allopurinol"):
@@ -268,10 +243,7 @@ class ClinicalRuleEngine:
                     "reason": f"Moderate CKD (eGFR {egfr} mL/min). Reduce dose (max 100-200mg/day) to prevent oxypurinol accumulation."
                 }
             else:
-                med_decisions["Allopurinol"] = {
-                    "action": "CONTINUE",
-                    "reason": "Urate-lowering therapy. Monitor serum uric acid and renal function."
-                }
+                med_decisions["Allopurinol"] = NOT_CHECKED
 
         # Dabigatran / Apixaban / Rivaroxaban
         if has_drug("dabigatran") or has_drug("apixaban") or has_drug("rivaroxaban"):
@@ -282,10 +254,7 @@ class ClinicalRuleEngine:
                     "reason": f"Renal clearance (eGFR {egfr} mL/min). Dose reduction required to prevent severe accumulation and major hemorrhage."
                 }
             else:
-                med_decisions[doac_name] = {
-                    "action": "CONTINUE",
-                    "reason": "Stroke prevention in Atrial Fibrillation. Monitor eGFR and signs of bleeding."
-                }
+                med_decisions[doac_name] = NOT_CHECKED
 
         # Ticagrelor / Clopidogrel
         if has_drug("ticagrelor") or has_drug("clopidogrel"):
@@ -296,10 +265,7 @@ class ClinicalRuleEngine:
                     "reason": "Fluconazole inhibits CYP3A4, significantly increasing Ticagrelor exposure and bleeding risk. Monitor closely for signs of hemorrhage."
                 }
             else:
-                med_decisions[p2y12_name] = {
-                    "action": "CONTINUE",
-                    "reason": "Antiplatelet therapy for post-PCI CAD. Monitor for bleeding."
-                }
+                med_decisions[p2y12_name] = NOT_CHECKED
 
         # Lisinopril / Enalapril / Losartan
         if has_drug("lisinopril") or has_drug("enalapril") or has_drug("losartan"):
@@ -315,10 +281,7 @@ class ClinicalRuleEngine:
                     "reason": f"Moderate hyperkalemia (K+ {potassium} mEq/L). Reduce dose by 50% and monitor serum potassium closely."
                 }
             else:
-                med_decisions[acei_name] = {
-                    "action": "CONTINUE",
-                    "reason": "GDMT RAAS inhibition for CKD and hypertension."
-                }
+                med_decisions[acei_name] = NOT_CHECKED
 
         # Linezolid
         if has_drug("linezolid"):
@@ -328,10 +291,7 @@ class ClinicalRuleEngine:
                     "reason": "Reversible non-selective MAO inhibitor: Concurrent use with serotonergic drugs (Fluoxetine, Sumatriptan, Tramadol) causes life-threatening Serotonin Syndrome. Switch antibiotic to Vancomycin or Daptomycin."
                 }
             else:
-                med_decisions["Linezolid"] = {
-                    "action": "CONTINUE",
-                    "reason": "Oxazolidinone antibacterial. Monitor complete blood count weekly for myelosuppression."
-                }
+                med_decisions["Linezolid"] = NOT_CHECKED
 
         # Fluoxetine
         if has_drug("fluoxetine"):
@@ -341,10 +301,7 @@ class ClinicalRuleEngine:
                     "reason": "Potent SSRI: Concurrent Linezolid (MAOI) therapy risks severe Serotonin Syndrome (hyperthermia, autonomic instability, clonus). Require 5-week washout before MAOI."
                 }
             else:
-                med_decisions["Fluoxetine"] = {
-                    "action": "CONTINUE",
-                    "reason": "SSRI therapy for depression. Monitor for drug interactions and suicidal ideation."
-                }
+                med_decisions["Fluoxetine"] = NOT_CHECKED
 
         # Sumatriptan
         if has_drug("sumatriptan"):
@@ -354,10 +311,7 @@ class ClinicalRuleEngine:
                     "reason": "Contraindicated with MAO inhibitors like Linezolid due to severe serotonergic vasospastic reaction and Serotonin Syndrome."
                 }
             else:
-                med_decisions["Sumatriptan"] = {
-                    "action": "CONTINUE",
-                    "reason": "Acute migraine therapy. Use PRN; limit to max 200mg/24 hours."
-                }
+                med_decisions["Sumatriptan"] = NOT_CHECKED
 
         # Aceclofenac / NSAIDs
         if has_drug("aceclofenac") or has_drug("ibuprofen") or has_drug("naproxen") or has_drug("ketorolac") or has_drug("diclofenac"):
@@ -365,26 +319,23 @@ class ClinicalRuleEngine:
             if egfr < 30 or (potassium >= 5.5 and (has_drug("enalapril") or has_drug("lisinopril") or has_drug("losartan"))):
                 med_decisions[nsaid_name] = {
                     "action": "STOP",
-                    "reason": f"Contraindicated in severe AKI/CKD (eGFR {egfr} mL/min) and Triple Whammy DDI with RAASi/Diuretics (severe afferent vasoconstriction AKI)."
+                    "reason": (
+                        f"Contraindicated in severe AKI/CKD (eGFR {egfr} mL/min)." if egfr < 30
+                        else f"High potassium (K+ {potassium} mEq/L) with an ACE inhibitor/ARB: an NSAID can raise potassium further and harm the kidneys."
+                    )
                 }
             else:
-                med_decisions[nsaid_name] = {
-                    "action": "REDUCE DOSE",
-                    "reason": "Use lowest effective dose for shortest duration due to renal and GI risks."
-                }
+                med_decisions[nsaid_name] = NOT_CHECKED
 
         # Vancomycin
         if has_drug("vancomycin"):
             if egfr < 30 or has_drug("tazobactam") or has_drug("zosyn") or has_drug("piperacillin"):
                 med_decisions["Vancomycin"] = {
                     "action": "REDUCE DOSE",
-                    "reason": f"Renal impairment (eGFR {egfr} mL/min) and synergistic AKI risk with Pip-Tazo. Dose per AUC/MIC (target 400-600) and monitor trough levels."
+                    "reason": f"{f'Renal impairment (eGFR {egfr} mL/min)' if egfr < 30 else 'Synergistic AKI risk with Pip-Tazo'}. Dose per AUC/MIC (target 400-600) and monitor trough levels."
                 }
             else:
-                med_decisions["Vancomycin"] = {
-                    "action": "CONTINUE",
-                    "reason": "Glycopeptide antibacterial. Monitor serum trough concentrations and renal function."
-                }
+                med_decisions["Vancomycin"] = NOT_CHECKED
 
         # Piperacillin/Tazobactam (Zosyn)
         if has_drug("tazobactam") or has_drug("zosyn") or has_drug("piperacillin"):
@@ -399,24 +350,12 @@ class ClinicalRuleEngine:
                     "reason": f"Renal impairment (eGFR {egfr} mL/min). Dose adjustment required (2.25g q6h or 3.375g q6h)."
                 }
             else:
-                med_decisions["Piperacillin/Tazobactam"] = {
-                    "action": "CONTINUE",
-                    "reason": "Extended-spectrum antipseudomonal penicillin. Adjust dose for renal clearance."
-                }
+                med_decisions["Piperacillin/Tazobactam"] = NOT_CHECKED
 
         # Furosemide
         if has_drug("furosemide") or has_drug("torsemide") or has_drug("bumetanide"):
             diuretic_name = "Furosemide" if has_drug("furosemide") else "Loop Diuretic"
-            if egfr < 30:
-                med_decisions[diuretic_name] = {
-                    "action": "CONTINUE",
-                    "reason": "Loop diuretic for volume management in CKD/AKI; monitor fluid status, K+, and serum creatinine."
-                }
-            else:
-                med_decisions[diuretic_name] = {
-                    "action": "CONTINUE",
-                    "reason": "Loop diuretic for edema management. Monitor volume status and electrolytes."
-                }
+            med_decisions[diuretic_name] = NOT_CHECKED
 
         # Tramadol
         if has_drug("tramadol"):
@@ -426,10 +365,7 @@ class ClinicalRuleEngine:
                     "reason": "Inhibits serotonin reuptake: Concurrent Linezolid (MAOI) or Fluoxetine risks Serotonin Syndrome and lowers seizure threshold. Switch to non-serotonergic analgesic."
                 }
             else:
-                med_decisions["Tramadol"] = {
-                    "action": "CONTINUE",
-                    "reason": "Analgesic for pain. Use lowest effective dose; monitor for CNS depression."
-                }
+                med_decisions["Tramadol"] = NOT_CHECKED
 
         # 100% Medication Coverage Guarantee: Ensure every prescribed drug has an entry in Section 2 table
         for raw_d in (detected_drugs or []):
@@ -437,10 +373,7 @@ class ClinicalRuleEngine:
                 continue
             clean_d = raw_d.strip().capitalize()
             if not any(clean_d.lower() in k.lower() or k.lower() in clean_d.lower() for k in med_decisions.keys()):
-                med_decisions[clean_d] = {
-                    "action": "CONTINUE",
-                    "reason": "Safe at current clinical status; monitor routine therapeutic parameters."
-                }
+                med_decisions[clean_d] = NOT_CHECKED
 
         # ----------------------------------------------------
         # 3. MAJOR INTERACTION ENGINE MATRIX
@@ -453,9 +386,9 @@ class ClinicalRuleEngine:
             })
         if has_drug("clarithromycin") and (has_drug("atorvastatin") or has_drug("simvastatin")):
             major_interactions.append({
-                "pair": "Clarithromycin ↔ Atorvastatin",
+                "pair": f"Clarithromycin ↔ {named('atorvastatin', 'simvastatin')}",
                 "severity": "HIGH",
-                "mechanism": "Clarithromycin strongly inhibits CYP3A4 hepatic metabolism, increasing Atorvastatin plasma AUC 4-5 fold, causing severe rhabdomyolysis, myoglobinuria, and AKI."
+                "mechanism": f"Clarithromycin strongly inhibits CYP3A4 hepatic metabolism, increasing {named('atorvastatin', 'simvastatin')} plasma AUC 4-5 fold, causing severe rhabdomyolysis, myoglobinuria, and AKI."
             })
         if has_drug("clarithromycin") and has_drug("warfarin"):
             major_interactions.append({
@@ -471,7 +404,7 @@ class ClinicalRuleEngine:
             })
         if (has_drug("spironolactone") or has_drug("finerenone")) and (has_drug("sacubitril") or has_drug("entresto")):
             major_interactions.append({
-                "pair": "Spironolactone ↔ Sacubitril/Valsartan",
+                "pair": f"{named('spironolactone', 'finerenone')} ↔ Sacubitril/Valsartan",
                 "severity": "MODERATE/HIGH",
                 "mechanism": "Synergistic hyperkalemia risk cascade via dual RAAS/MRA blockade, requiring close serum potassium monitoring."
             })
@@ -489,15 +422,15 @@ class ClinicalRuleEngine:
             })
         if (has_drug("dabigatran") or has_drug("apixaban")) and has_drug("ticagrelor") and has_drug("aspirin"):
             major_interactions.append({
-                "pair": "Dabigatran ↔ Ticagrelor ↔ Aspirin",
+                "pair": f"{named('dabigatran', 'apixaban')} ↔ Ticagrelor ↔ Aspirin",
                 "severity": "HIGH",
                 "mechanism": "Triple antithrombotic therapy markedly elevates major gastrointestinal and intracranial bleeding risks; limit duration post-PCI."
             })
         if has_drug("linezolid") and (has_drug("fluoxetine") or has_drug("sertraline")):
             major_interactions.append({
-                "pair": "Linezolid ↔ Fluoxetine",
+                "pair": f"Linezolid ↔ {named('fluoxetine', 'sertraline')}",
                 "severity": "CRITICAL",
-                "mechanism": "Linezolid non-selective MAO inhibition combined with Fluoxetine SSRI action triggers fatal Serotonin Syndrome (hyperthermia, rigidity, autonomic failure)."
+                "mechanism": "Linezolid non-selective MAO inhibition combined with SSRI action triggers fatal Serotonin Syndrome (hyperthermia, rigidity, autonomic failure)."
             })
         if has_drug("linezolid") and has_drug("sumatriptan"):
             major_interactions.append({
@@ -513,7 +446,7 @@ class ClinicalRuleEngine:
             })
         if (has_drug("aceclofenac") or has_drug("ibuprofen") or has_drug("naproxen")) and (has_drug("enalapril") or has_drug("lisinopril") or has_drug("losartan")) and (has_drug("furosemide") or has_drug("torsemide")):
             major_interactions.append({
-                "pair": "Aceclofenac ↔ Enalapril ↔ Furosemide",
+                "pair": f"{named('aceclofenac', 'ibuprofen', 'naproxen')} ↔ {named('enalapril', 'lisinopril', 'losartan')} ↔ {named('furosemide', 'torsemide')}",
                 "severity": "CRITICAL",
                 "mechanism": "Triple Whammy DDI: NSAID afferent arteriolar constriction + ACEi efferent arteriolar vasodilation + Diuretic volume depletion causes severe acute kidney injury (AKI Stage 3)."
             })
@@ -529,9 +462,10 @@ class ClinicalRuleEngine:
         # ----------------------------------------------------
         mandatory_monitoring = []
 
-        # Universal baseline monitoring
-        mandatory_monitoring.append("Serum Potassium (K+): Check weekly during CKD/RAAS/diuretic therapy; q24-48h if acutely abnormal.")
-        mandatory_monitoring.append("Serum Creatinine & eGFR: Check baseline and 1-2 weeks after any RAAS/MRA/SGLT2i adjustment.")
+        # Baseline monitoring, only once there is a lab value or a hazard to follow up
+        if labs or any(d is not NOT_CHECKED for d in med_decisions.values()):
+            mandatory_monitoring.append("Serum Potassium (K+): Check weekly during CKD/RAAS/diuretic therapy; q24-48h if acutely abnormal.")
+            mandatory_monitoring.append("Serum Creatinine & eGFR: Check baseline and 1-2 weeks after any RAAS/MRA/SGLT2i adjustment.")
 
         # Anticoagulant monitoring
         if has_drug("warfarin"):
@@ -587,5 +521,5 @@ class ClinicalRuleEngine:
             "immediate_dangers": immediate_dangers,
             "major_interactions": major_interactions,
             "mandatory_monitoring": mandatory_monitoring,
-            "labs": {"egfr": egfr, "potassium": potassium}
+            "labs": labs
         }

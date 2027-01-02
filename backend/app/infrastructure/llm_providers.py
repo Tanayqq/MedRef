@@ -16,8 +16,9 @@ class GroqProvider(LLMProviderProtocol):
     Implementation of the LLMProviderProtocol using Groq API.
     Optimized for speed during development.
     """
-    def __init__(self, api_key: str, model_name: str = "llama-3.3-70b-versatile"):
-        self.client = Groq(api_key=api_key)
+    def __init__(self, api_key: str, model_name: str = "openai/gpt-oss-120b"):
+        # No SDK retries: the loop below decides between waiting and the next model
+        self.client = Groq(api_key=api_key, max_retries=0)
         self.model_name = model_name
 
     def generate(self, prompt: str) -> str:
@@ -36,8 +37,8 @@ class GroqProvider(LLMProviderProtocol):
         pipeline_res: PipelineResult = ConversationPipeline.process(messages, provider="groq", session_id=session_id)
         sanitized_messages = pipeline_res.processed_messages
 
-        # Model cascade order for rate limit & deprecation failover (using only active Groq models)
-        models_to_try = [self.model_name, "llama-3.3-70b-versatile", "llama-3.1-8b-instant"]
+        # Model cascade order for rate limit & deprecation failover (https://console.groq.com/docs/deprecations)
+        models_to_try = [self.model_name, "openai/gpt-oss-120b", "openai/gpt-oss-20b"]
         models_to_try = list(dict.fromkeys(models_to_try))
 
         last_exception = None
@@ -45,36 +46,24 @@ class GroqProvider(LLMProviderProtocol):
         for model_choice in models_to_try:
             retries = 0
             max_retries = 3
-            current_messages = [dict(m) for m in sanitized_messages]
 
             while retries < max_retries:
                 try:
                     chat_completion = self.client.chat.completions.create(
-                        messages=current_messages,
+                        messages=sanitized_messages,
                         model=model_choice,
                         temperature=0.0,  # Zero hallucination tolerance
-                        frequency_penalty=0.5,
-                        presence_penalty=0.3,
+                        extra_body={"reasoning_effort": "low", "include_reasoning": False},
                     )
-                    return chat_completion.choices[0].message.content
+                    content = chat_completion.choices[0].message.content
+                    if not (content or "").strip():
+                        raise RuntimeError("empty answer")
+                    # gpt-oss may cite as 【1】 or 【1†source】; the citation checks read [1]
+                    return re.sub(r"【(\d+)[^】]*】", r"[\1]", content)
                 except groq.RateLimitError as e:
                     last_exception = e
-                    msg = str(e)
-                    wait_time = 5.0
-                    match = re.search(r"try again in\s*([0-9.]+)", msg, re.IGNORECASE)
-                    if match:
-                        wait_time = float(match.group(1))
+                    wait_time = float(e.response.headers.get("retry-after") or 5.0)
 
-                    # If token size exceeded (413 / requested > limit)
-                    if "413" in msg or "request too large" in msg.lower() or "limit" in msg.lower():
-                        print(f"\n[Token Limit Exceeded] Compressing message payload for model '{model_choice}'...")
-                        for m in current_messages:
-                            if len(m.get("content", "")) > 4000:
-                                m["content"] = m["content"][:4000] + "\n...[Context compressed to comply with Groq TPM token limits]..."
-                        retries += 1
-                        time.sleep(0.5)
-                        continue
-                    
                     # If wait time is manageable (<= 8s), wait and retry same model
                     if wait_time <= 8.0:
                         print(f"\n[RateLimit] Groq model '{model_choice}' rate limited. Waiting {wait_time:.2f}s before retry...")
@@ -87,17 +76,6 @@ class GroqProvider(LLMProviderProtocol):
                 except Exception as e:
                     last_exception = e
                     msg = str(e)
-                    is_token_limit = any(k in msg.lower() for k in ["rate limit", "429", "413", "rate_limit_exceeded", "too large", "tpm"])
-                    
-                    if is_token_limit and retries == 0:
-                        print(f"\n[Token Limit Exceeded] Compressing payload for model '{model_choice}' after exception...")
-                        for m in current_messages:
-                            if len(m.get("content", "")) > 4000:
-                                m["content"] = m["content"][:4000] + "\n...[Context compressed to comply with Groq TPM token limits]..."
-                        retries += 1
-                        time.sleep(0.5)
-                        continue
-                    
                     # For any decommissioned, 400, 404, or unhandled exception, cascade to next model
                     print(f"\n[Model Failover] Model '{model_choice}' error ({msg[:60]}). Cascading to next model...")
                     break
@@ -107,13 +85,13 @@ class GroqProvider(LLMProviderProtocol):
         gemini_key = os.getenv("GEMINI_API_KEY", os.getenv("GOOGLE_API_KEY", ""))
         if gemini_key:
             try:
-                print("\n[RateLimit Failover] All Groq models rate limited. Failing over to Google Gemini Provider...")
+                print("\n[Model Failover] No Groq model answered. Failing over to Google Gemini Provider...")
                 gemini_provider = GeminiProvider(api_key=gemini_key)
                 return gemini_provider.generate_chat(messages, session_id=session_id)
             except Exception as gem_err:
                 print(f"[RateLimit Failover Error] Gemini failover failed: {gem_err}")
 
-        raise RuntimeError(f"Groq API rate limit reached across models. Details: {last_exception}")
+        raise RuntimeError(f"No AI model answered. Last error: {last_exception}")
 
 
 
@@ -122,7 +100,7 @@ class GeminiProvider(LLMProviderProtocol):
     Production-grade Google Gemini LLM Provider integration.
     Fully compliant with Google Gemini API turn discipline (strictly ending with a 'user' turn).
     """
-    def __init__(self, api_key: str, model_name: str = "gemini-2.0-flash"):
+    def __init__(self, api_key: str, model_name: str = "gemini-flash-latest"):
         self.api_key = api_key
         self.model_name = model_name
         self._model = None

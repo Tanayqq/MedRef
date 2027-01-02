@@ -1206,9 +1206,11 @@ export default function App() {
                                 Clinical Assessment & Action Plan
                               </span>
                             </div>
-                            <span className="text-xs font-mono-dash text-emerald-400 bg-emerald-950/40 px-2.5 py-1 rounded border border-emerald-800/50">
-                              ✓ CITATION GROUNDED
-                            </span>
+                            {activeCitations.length > 0 && (
+                              <span className="text-xs font-mono-dash text-emerald-400 bg-emerald-950/40 px-2.5 py-1 rounded border border-emerald-800/50">
+                                ✓ CITATION GROUNDED
+                              </span>
+                            )}
                           </div>
                           
                           <CustomTextRenderer 
