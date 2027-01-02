@@ -53,6 +53,28 @@ SECTION_KEYWORDS = {
     "pharmacogenomics": ["pharmacogenomics", "pharmacogenomic", "genetics"]
 }
 
+BEST_MATCHES_PER_DRUG = 5
+
+
+def _names_drug(text: str, name: str) -> bool:
+    """Whole-word match, so "hydrochlorothiazide" is not also read as "chlorothiazide"."""
+    return name in text and re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", text) is not None
+
+
+def _fit_to_budget(ranked: List[Any], docs_by_category: Dict[str, list], categories: List[str], limit: int) -> set:
+    """Pick passages that fit: the three best for the question, one per answer card, then the rest in order."""
+    cards = [docs_by_category[c][0] for c in categories if docs_by_category.get(c)]
+    shown = {doc.id for c in categories for doc in docs_by_category.get(c, [])}
+    ranked = [doc for doc in ranked if doc.id in shown]  # never spend space on what won't be shown
+    chosen, used = set(), 0
+    for doc in ranked[:3] + cards + ranked:
+        size = len(doc.content) + 150  # 150: the heading lines added around each passage
+        if doc.id not in chosen and (used + size <= limit or not chosen):
+            chosen.add(doc.id)
+            used += size
+    return chosen
+
+
 # normalize_section_title_helper is a backward-compatible alias for the shared utility
 normalize_section_title_helper = normalize_section
 
@@ -252,11 +274,11 @@ class ProcessClinicalQueryUseCase:
                 detected_drugs.append(generic)
                 
         for generic in DrugNameResolver.GENERIC_NAMES:
-            if generic in query_lower and generic not in detected_drugs:
+            if generic not in detected_drugs and _names_drug(query_lower, generic):
                 detected_drugs.append(generic)
                 
         for brand, generic in DrugNameResolver.BRAND_TO_GENERIC.items():
-            if brand in query_lower and generic not in detected_drugs:
+            if generic not in detected_drugs and _names_drug(query_lower, brand):
                 detected_drugs.append(generic)
                 
         from collections import OrderedDict
@@ -286,11 +308,11 @@ class ProcessClinicalQueryUseCase:
                     if not is_negated(q_lower, kw):
                         detected_sections.append(canonical_sec)
                         break
-        detected_sections = list(set(detected_sections))
+        asked_sections = list(detected_sections)
 
         # Expand detected sections
         def expand_sections(detected: list[str]) -> list[str]:
-            expanded = set(detected)
+            expanded = list(detected)
             groups = {
                 "warnings": ["warnings", "warnings_and_precautions", "boxed_warning", "precautions"],
                 "warnings_and_precautions": ["warnings", "warnings_and_precautions", "boxed_warning", "precautions"],
@@ -306,8 +328,8 @@ class ProcessClinicalQueryUseCase:
             }
             for item in detected:
                 if item in groups:
-                    expanded.update(groups[item])
-            return list(expanded)
+                    expanded.extend(groups[item])
+            return list(dict.fromkeys(expanded))
             
         detected_sections = expand_sections(detected_sections)
         
@@ -362,12 +384,16 @@ class ProcessClinicalQueryUseCase:
             q_tokens = [w.lower() for w in query.question.split() if len(w) >= 3 and w.lower() not in [
                 "and", "for", "the", "with", "in", "management", "guidelines", "protocol", "overview", "study", "2024", "2025", "2026", "treatment", "therapy", "clinical", "care", "standards"
             ]]
+            asked_drugs = {d.lower() for d in drugs_to_fetch}
             for col in target_cols:
                 if hasattr(self.vector_db, 'search_collection'):
                     col_docs = self.vector_db.search_collection(col, dense_vec, top_k=5)
                     for cdoc in col_docs:
                         score = cdoc.score or 0.0
                         if score < MIN_DISEASE_SCORE:
+                            continue
+                        # The drug name is overwritten below, so never let another drug's label through
+                        if col == "openfda_labels" and str(cdoc.metadata.get("drug_name") or "").lower() not in asked_drugs:
                             continue
                         doc_text = (str(cdoc.metadata.get("title","")) + " " + str(cdoc.metadata.get("disease","")) + " " + getattr(cdoc, "content", getattr(cdoc, "text", ""))).lower()
                         if q_tokens and not any(token in doc_text for token in q_tokens):
@@ -446,6 +472,7 @@ class ProcessClinicalQueryUseCase:
         # --- Per-Drug Entity-Filtered Retrieval ---
         # For PATIENT_SCENARIO + drugs: run per-drug retrieval EVEN in scenario mode
         # This ensures each medication gets entity-matched chunks, not just semantic neighbours
+        best_match_rank: Dict[str, int] = {}
         if drugs_to_fetch:
 
             for drug in drugs_to_fetch:
@@ -536,6 +563,19 @@ class ProcessClinicalQueryUseCase:
                             "missing_reason": f"No dedicated {sec} exists in the indexed label. Semantic retrieval searched the remaining document and found no clinically relevant content."
                         }
                     retrieval_trace.append(step_trace)
+
+                # Best matches by meaning within this drug's label, for wording the keyword list misses
+                try:
+                    best_matches = self.vector_db.search(query_vector=dense_vec, top_k=BEST_MATCHES_PER_DRUG, filters={"drug_name": drug})
+                except Exception as e:
+                    logger.warning("best_match_search_failed", drug=drug, error=str(e))
+                    best_matches = []
+                for best in best_matches:
+                    best.cross_encoder_score = best.score or 0.0
+                    best.metadata["authority_rank"] = AUTHORITY_RANK.get(best.metadata.get("authority", "DailyMed"), 99)
+                    best.metadata["retrieval_mode"] = "BEST_MATCH"
+                    best_match_rank[best.id] = len(best_match_rank)
+                    final_docs.append(best)
 
         # Multi-Collection Router Fallback: If no single-drug label chunks were fetched, query routed collections (disease_corpus, disease_guidelines, primary_literature, drug_interactions, drug_labels_india)
         if not final_docs:
@@ -629,6 +669,13 @@ class ProcessClinicalQueryUseCase:
         # Evidence Fusion Engine: Deduplicate passages & resolve authority priorities
         from app.usecases.evidence_fusion import EvidenceFusionEngine
         final_docs = EvidenceFusionEngine.fuse_evidence(final_docs)
+
+        # Put what the question asked about first: named sections, then best matches, then the standard cards
+        def question_priority(doc):
+            named = (doc.metadata.get("canonical_section") or doc.metadata.get("section")) in asked_sections
+            return (0 if named else 1, best_match_rank.get(doc.id, len(best_match_rank)))
+        if drugs_to_fetch:
+            final_docs.sort(key=question_priority)
         
         retrieve_time = time.time() - start_retrieve
         # 7. Assign sequential citation IDs and build STRUCTURED context (grouped by Drug → Section)
@@ -675,7 +722,10 @@ class ProcessClinicalQueryUseCase:
         detected_categories = list(set(get_clinical_category(sec) for sec in (detected_sections if detected_sections else [])))
         # For any single-drug query (or when categories are missing), force all 4 UI categories
         if single_resolved or not detected_categories:
-            detected_categories = ALL_UI_CATEGORIES
+            # The sections the question is about come first, or "Special Populations" (pregnancy, children,
+            # kidney, liver...) would be retrieved but never reach the model
+            asked_sections += [d.metadata.get("section") for d in final_docs if best_match_rank.get(d.id, 99) < 3]
+            detected_categories = list(dict.fromkeys([get_clinical_category(s) for s in asked_sections] + ALL_UI_CATEGORIES))
         # Guaranteed 4-Category Retrieval Fallback: Ensure every UI card category has high-signal evidence chunks
         CATEGORY_SECTIONS_FALLBACK = {
             "Clinical Overview": ["mechanism_of_action", "clinical_pharmacology", "indications", "description"],
@@ -728,6 +778,10 @@ class ProcessClinicalQueryUseCase:
         else:
             max_char_limit = 12000
         
+        fits = None
+        if single_resolved:
+            fits = _fit_to_budget(final_docs, docs_by_drug_category.get(single_resolved.lower(), {}), detected_categories, max_char_limit - 500)
+
         for drug in drug_order:
             if len(context_str) >= max_char_limit:
                 break
@@ -751,6 +805,8 @@ class ProcessClinicalQueryUseCase:
                 cat_str += f"--- Category: {cat} ---\n\n"
                 
                 cat_docs = docs_by_drug_category.get(drug, {}).get(cat, [])
+                if fits is not None:
+                    cat_docs = [d for d in cat_docs if d.id in fits]
                 
                 if not cat_docs:
                     # No real chunks for this section — LLM will write "Not found in available sources."
@@ -828,7 +884,9 @@ class ProcessClinicalQueryUseCase:
         if not final_docs:
             confidence = "☆☆☆☆☆"
         else:
-            avg_ce = sum(getattr(d, "cross_encoder_score", 0.0) or 0.0 for d in final_docs) / len(final_docs)
+            # Best matches carry a raw similarity, which is not on the same scale as the section scores
+            scored = [d for d in final_docs if d.metadata.get("retrieval_mode") != "BEST_MATCH"] or final_docs
+            avg_ce = sum(getattr(d, "cross_encoder_score", 0.0) or 0.0 for d in scored) / len(scored)
             if avg_ce > 0.90:
                 confidence = "★★★★★"
             elif avg_ce > 0.80:
@@ -1097,6 +1155,7 @@ CRITICAL RULES:
    - NEVER use a "drug interactions" document for a "Dosing" section.
    - NEVER use a "warnings" document for a "Drug Interactions" section.
    - NEVER cross-pollinate facts between sections.
+   - The one exception: put facts from "Special Populations" documents under "Warnings", and name the patient group.
 
 4. NEVER MIX DRUGS.
    Facts about one drug must NEVER appear under another drug's section.

@@ -7,6 +7,12 @@ import structlog
 
 logger = structlog.get_logger()
 
+def _stored_drug_names(name: str) -> List[str]:
+    """Ingestion stores "Insulin aspart"; older data may hold "Insulin Aspart". Match both."""
+    name = name.strip()
+    return list(dict.fromkeys([name.capitalize(), name.title()]))
+
+
 class QdrantAdapter(VectorDatabaseProtocol):
     """
     Adapter for Qdrant vector database supporting Hybrid Search and Metadata Filtering.
@@ -53,6 +59,8 @@ class QdrantAdapter(VectorDatabaseProtocol):
         
         conditions = []
         for key, value in filters.items():
+            if key == "drug_name" and isinstance(value, str):
+                value = _stored_drug_names(value)
             if isinstance(value, list):
                 # Use MatchAny for list/OR logic in Qdrant keyword payloads
                 conditions.append(FieldCondition(key=key, match=models.MatchAny(any=value)))
@@ -156,11 +164,9 @@ class QdrantAdapter(VectorDatabaseProtocol):
         Guarantees retrieval of chunks for the given drug + section list.
         Used to force-populate required UI cards (Dosing, Interactions, Warnings, Overview).
         Returns a flat list of ReferenceDocuments with score=1.0 (exact match marker).
-        Drug names are stored as Title Case in Qdrant (e.g. 'Albuterol'), so we normalize.
         """
         results = []
-        # Drug names stored as Title Case in Qdrant
-        drug_title = drug_name.strip().title()
+        drug_names = _stored_drug_names(drug_name)
         
         # Query in batches of sections to avoid Qdrant filter size limits
         batch_size = 10
@@ -168,7 +174,7 @@ class QdrantAdapter(VectorDatabaseProtocol):
             section_batch = canonical_sections[i:i+batch_size]
             qdrant_filter = Filter(
                 must=[
-                    FieldCondition(key="drug_name", match=MatchValue(value=drug_title)),
+                    FieldCondition(key="drug_name", match=MatchAny(any=drug_names)),
                     FieldCondition(key="canonical_section", match=MatchAny(any=section_batch))
                 ]
             )
@@ -231,10 +237,10 @@ class QdrantAdapter(VectorDatabaseProtocol):
         Retrieves all available chunks for a given drug regardless of section key.
         Guarantees complete coverage across all 4 UI categories.
         """
-        drug_title = drug_name.strip().title()
+        drug_names = _stored_drug_names(drug_name)
         qdrant_filter = Filter(
             must=[
-                FieldCondition(key="drug_name", match=MatchValue(value=drug_title))
+                FieldCondition(key="drug_name", match=MatchAny(any=drug_names))
             ]
         )
         try:
