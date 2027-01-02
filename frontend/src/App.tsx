@@ -14,7 +14,6 @@ import {
   Database,
   Terminal,
   FileText,
-  Sliders,
   Trash2,
   History,
   BookOpen,
@@ -24,7 +23,7 @@ import {
 } from "lucide-react";
 import { InlineCitation } from "./components/InlineCitation";
 import { Dashboard } from "./components/Dashboard";
-import { ClinicalAudit } from "./components/ClinicalAudit";
+import { ClinicalAudit, inMs } from "./components/ClinicalAudit";
 import { TrustCard } from "./components/TrustCard";
 import "./App.css";
 
@@ -574,22 +573,6 @@ export default function App() {
   const [formularyStandard, setFormularyStandard] = useState<"openFDA" | "CDSCO">("openFDA");
   const [activeDrugTab, setActiveDrugTab] = useState<string>("");
 
-  // System Latencies (simulated when idle, loaded from metadata when run)
-  const [metrics, setMetrics] = useState({
-    vector: 12,
-    rerank: 8,
-    generation: 320
-  });
-
-  // Load sample history on first mount if empty
-  useEffect(() => {
-    setMetrics({
-      vector: 12,
-      rerank: 8,
-      generation: 320
-    });
-  }, []);
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!query.trim()) return;
@@ -609,17 +592,6 @@ export default function App() {
       setHistory(prev => [...prev, newHistoryItem]);
       setActiveHistoryIndex(history.length); // Select new query
       
-      // Update Latencies from API
-      const retTimeSec = response.metadata?.retrieval_latency_sec || 0.15;
-      const totalTimeSec = response.metadata?.total_latency_sec || 1.2;
-      const genTimeSec = Math.max(0.1, totalTimeSec - retTimeSec);
-
-      setMetrics({
-        vector: Math.round(retTimeSec * 1000 * 0.6),
-        rerank: Math.round(retTimeSec * 1000 * 0.4),
-        generation: Math.round(genTimeSec * 1000)
-      });
-
       // Automatically select first drug tab if parsed
       const parsed = parseMarkdownReport(response.answer);
       if (parsed.length > 0) {
@@ -644,6 +616,7 @@ export default function App() {
 
   // Get current active report item
   const activeItem = activeHistoryIndex >= 0 && activeHistoryIndex < history.length ? history[activeHistoryIndex] : null;
+  const timings = activeItem?.a.metadata;
   const parsedDrugs = activeItem ? parseMarkdownReport(activeItem.a.answer) : [];
   
   // Get active drug parsed details
@@ -772,17 +745,7 @@ export default function App() {
                   history.map((item, idx) => (
                     <button
                       key={idx}
-                      onClick={() => {
-                        setActiveHistoryIndex(idx);
-                        const retTimeSec = item.a.metadata?.retrieval_latency_sec || 0.15;
-                        const totalTimeSec = item.a.metadata?.total_latency_sec || 1.2;
-                        const genTimeSec = Math.max(0.1, totalTimeSec - retTimeSec);
-                        setMetrics({
-                          vector: Math.round(retTimeSec * 1000 * 0.6),
-                          rerank: Math.round(retTimeSec * 1000 * 0.4),
-                          generation: Math.round(genTimeSec * 1000)
-                        });
-                      }}
+                      onClick={() => setActiveHistoryIndex(idx)}
                       className={`w-full flex items-center justify-between text-[11px] font-mono-dash px-2 py-1.5 rounded transition-all duration-150 text-left ${
                         activeHistoryIndex === idx 
                           ? 'bg-[#101e30] border-l-2 border-cyan-500 text-cyan-400' 
@@ -827,41 +790,28 @@ export default function App() {
             </div>
           </div>
 
-          {/* System Telemetry Section */}
+          {/* Measured times of the selected answer */}
           <div className="flex flex-col gap-3 pt-2 mt-auto border-t border-[#1e293b]/40 shrink-0">
-            <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider font-mono-dash">System Telemetry</span>
+            <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider font-mono-dash">Time For This Answer</span>
             
             <div className="space-y-3 font-mono-dash text-[11px]">
-              {/* Telemetry Item 1 */}
               <div className="space-y-1">
                 <div className="flex justify-between items-center text-slate-400">
-                  <span className="flex items-center gap-1.5"><Database className="h-3 w-3 text-cyan-500" /> Vector Retrieval</span>
-                  <span className="text-slate-200 font-bold">{metrics.vector}ms</span>
+                  <span className="flex items-center gap-1.5"><Database className="h-3 w-3 text-cyan-500" /> Label Search</span>
+                  <span className="text-slate-200 font-bold">{inMs(timings?.retrieval_latency_sec)}</span>
                 </div>
                 <div className="telemetry-bar-container">
-                  <div className="telemetry-bar-fill" style={{ width: `${Math.min(100, (metrics.vector / 150) * 100)}%` }} />
+                  <div className="telemetry-bar-fill" style={{ width: `${Math.min(100, (timings?.retrieval_latency_sec || 0) / 2 * 100)}%` }} />
                 </div>
               </div>
 
-              {/* Telemetry Item 2 */}
               <div className="space-y-1">
                 <div className="flex justify-between items-center text-slate-400">
-                  <span className="flex items-center gap-1.5"><Sliders className="h-3 w-3 text-cyan-500" /> Cross-Rerank Match</span>
-                  <span className="text-slate-200 font-bold">{metrics.rerank}ms</span>
+                  <span className="flex items-center gap-1.5"><Terminal className="h-3 w-3 text-cyan-500" /> AI Answer</span>
+                  <span className="text-slate-200 font-bold">{inMs(timings?.llm_latency_sec)}</span>
                 </div>
                 <div className="telemetry-bar-container">
-                  <div className="telemetry-bar-fill" style={{ width: `${Math.min(100, (metrics.rerank / 100) * 100)}%` }} />
-                </div>
-              </div>
-
-              {/* Telemetry Item 3 */}
-              <div className="space-y-1">
-                <div className="flex justify-between items-center text-slate-400">
-                  <span className="flex items-center gap-1.5"><Terminal className="h-3 w-3 text-cyan-500" /> vLLM Engine Gen</span>
-                  <span className="text-slate-200 font-bold">{metrics.generation}ms</span>
-                </div>
-                <div className="telemetry-bar-container">
-                  <div className="telemetry-bar-fill" style={{ width: `${Math.min(100, (metrics.generation / 1500) * 100)}%` }} />
+                  <div className="telemetry-bar-fill" style={{ width: `${Math.min(100, (timings?.llm_latency_sec || 0) / 15 * 100)}%` }} />
                 </div>
               </div>
             </div>
@@ -968,7 +918,7 @@ export default function App() {
                 <div className="space-y-2">
                   <h2 className="text-2xl font-bold text-white tracking-tight">MedRef Clinical AI Assistant</h2>
                   <p className="text-xs text-slate-400 max-w-md mx-auto leading-relaxed font-mono-dash">
-                    Ask any complex clinical query, drug interaction, guideline cut-off, or patient scenario. Multi-collection RAG & 5-Layer Grounding validate every response.
+                    Ask any complex clinical query, drug interaction, guideline cut-off, or patient scenario. Answers use official US drug labels and built-in safety rules. Check the sources shown.
                   </p>
                 </div>
 
@@ -1202,7 +1152,7 @@ export default function App() {
                             </div>
                             {activeCitations.length > 0 && (
                               <span className="text-xs font-mono-dash text-emerald-400 bg-emerald-950/40 px-2.5 py-1 rounded border border-emerald-800/50">
-                                ✓ CITATION GROUNDED
+                                {activeCitations.length} {activeCitations.length === 1 ? "SOURCE" : "SOURCES"} CITED
                               </span>
                             )}
                           </div>
@@ -1212,43 +1162,6 @@ export default function App() {
                             citations={activeCitations} 
                             cardIndex={activeHistoryIndex} 
                           />
-
-                          {/* Phase 4 Interactive Clinician Feedback Bar */}
-                          <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-800/80 font-mono-dash text-xs">
-                            <span className="text-slate-400 text-[11px] font-bold">Was this recommendation clinically accurate?</span>
-                            <div className="flex items-center gap-2">
-                              <Button 
-                                size="sm" 
-                                variant="outline" 
-                                className="h-7 text-[10px] bg-slate-900 border-slate-800 hover:bg-emerald-950 hover:text-emerald-300 text-slate-300"
-                                onClick={() => {
-                                  alert("Thank you! Feedback recorded: Helpful");
-                                }}
-                              >
-                                👍 Helpful
-                              </Button>
-                              <Button 
-                                size="sm" 
-                                variant="outline" 
-                                className="h-7 text-[10px] bg-slate-900 border-slate-800 hover:bg-amber-950 hover:text-amber-300 text-slate-300"
-                                onClick={() => {
-                                  alert("Feedback recorded: Needs Citation");
-                                }}
-                              >
-                                ⚠️ Needs Citation
-                              </Button>
-                              <Button 
-                                size="sm" 
-                                variant="outline" 
-                                className="h-7 text-[10px] bg-slate-900 border-slate-800 hover:bg-red-950 hover:text-red-300 text-slate-300"
-                                onClick={() => {
-                                  alert("Feedback recorded: Incorrect");
-                                }}
-                              >
-                                ❌ Incorrect
-                              </Button>
-                            </div>
-                          </div>
                         </CardContent>
                       </Card>
                     ) : (

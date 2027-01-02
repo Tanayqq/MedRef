@@ -28,7 +28,7 @@ class ClinicalRuleEngine:
         if detected_drugs is None:
             detected_drugs = []
         
-        q_lower = question_text.lower()
+        q_lower = question_text.lower().replace("lanoxin", "digoxin")
         
         # Extract lab values from prompt if not explicitly provided
         labs = dict(patient_labs or {})
@@ -45,9 +45,33 @@ class ClinicalRuleEngine:
                 
         if "k" in labs:
             labs["potassium"] = labs.pop("k")
+        digoxin_above = False
+        if "digoxin" not in labs:
+            # Not "digoxin 0.25 mg" or "digoxin level 6 hours after the dose". Without ng/mL it needs the word "level".
+            # shortcut: a level in nmol/L is not read, convert it (ng/mL = nmol/L x 0.78) if users write that unit
+            dose = r'(?:\s+[0-9.]+\s*(?:mg|mcg|µg)(?![a-z/])(?:[\s,;(]|daily|once|twice|a day|od|bid|oral|po|and|with|has|a|serum)*)?'
+            link = r'(?:\s|[=:|(,]|(?:is|was|of|at|now|today|came back)(?![a-z]))*'
+            level = r'(?:level|concentration|conc|trough)s?\b'
+            number = r'((?:>=?|≥|above|over|exceeds|(?:more|greater|higher) than)\s*)?([0-9]+(?:\.[0-9]+)?)(?![0-9]|\.[0-9])'
+            to_number = r'(?:\s*(?:-|–|to)\s*[0-9.]+)?\s*-?\s*'
+            per_ml = to_number + r'(?:ng\s*/\s*ml|(?:mcg|µg|ug)\s*/\s*l)\b'
+            not_level = f'(?!{to_number}' + r'(?:[a-zµ]+\s*/|mg|mcg|µg|ug|nmol|times|x\b|%|days?\b|h\b|hrs?\b|hours?\b|weeks?\b|months?\b))'
+            digoxin_match = (
+                regex.search(f'digoxin{dose}(?:{link}{level})*{link}{number}{per_ml}', q_lower)
+                or regex.search(f'digoxin{dose}{link}{level}{link}{number}{not_level}', q_lower)
+                or regex.search(f'{level}{link}digoxin{link}{number}{not_level}', q_lower)
+            )
+            if digoxin_match:
+                digoxin_above = bool(digoxin_match.group(1))
+                labs["digoxin"] = float(digoxin_match.group(2))
+
         # NaN: every comparison with it is False, so no rule fires on a value nobody gave
         potassium = labs.get("potassium", float("nan"))
         egfr = labs.get("egfr", float("nan"))
+        # Lanoxin label: toxicity is "usually associated with digoxin levels greater than 2 ng/mL"
+        digoxin_level = labs.get("digoxin", float("nan"))
+        digoxin_toxic = digoxin_level > 2 or (digoxin_above and digoxin_level == 2)
+        digoxin_shown = f"{'above ' if digoxin_above else ''}{digoxin_level} ng/mL"
         
         med_decisions: Dict[str, Dict[str, str]] = {}
         major_interactions: List[Dict[str, str]] = []
@@ -84,6 +108,13 @@ class ClinicalRuleEngine:
         if egfr < 30 and has_drug("metformin"):
             immediate_dangers.append(
                 f"CONTRAINDICATED METFORMIN IN STAGE 4/5 CKD (eGFR = {egfr} mL/min): Severe risk of fatal Metformin-Associated Lactic Acidosis (MALA). Stop Metformin immediately."
+            )
+
+        if digoxin_toxic:
+            immediate_dangers.append(
+                f"POSSIBLE DIGOXIN TOXICITY (digoxin level: {digoxin_shown}): The US Lanoxin label says toxicity is usually seen above 2 ng/mL. "
+                "Stop digoxin and place the patient on a cardiac monitor. Check potassium, other electrolytes and kidney function. "
+                "Dangerous arrhythmias or hyperkalemia may need Digoxin Immune Fab. A sample taken less than 6 hours after a dose can read high."
             )
 
         # ----------------------------------------------------
@@ -142,7 +173,13 @@ class ClinicalRuleEngine:
 
         # Digoxin
         if has_drug("digoxin"):
-            if has_drug("amiodarone"):
+            if digoxin_toxic:
+                med_decisions["Digoxin"] = {
+                    "action": "HOLD",
+                    "reason": f"Digoxin level: {digoxin_shown}. The US Lanoxin label says toxicity is usually seen above 2 ng/mL. Hold digoxin now and assess for toxicity."
+                    + (" If it is restarted, halve the dose: Amiodarone raises digoxin levels." if has_drug("amiodarone") else "")
+                }
+            elif has_drug("amiodarone"):
                 med_decisions["Digoxin"] = {
                     "action": "REDUCE DOSE",
                     "reason": "Amiodarone inhibits P-gp, increasing serum Digoxin concentrations by 70-100%. Reduce Digoxin dose by 50% immediately; target trough 0.5-0.9 ng/mL."
@@ -382,7 +419,8 @@ class ClinicalRuleEngine:
             major_interactions.append({
                 "pair": "Amiodarone ↔ Digoxin",
                 "severity": "CRITICAL",
-                "mechanism": "Amiodarone inhibits P-gp efflux, surging serum Digoxin concentrations by 70-100%, causing severe bradycardia, AV block, and fatal arrhythmias. Mandatory 50% Digoxin dose reduction."
+                "mechanism": "Amiodarone inhibits P-gp efflux, surging serum Digoxin concentrations by 70-100%, causing severe bradycardia, AV block, and fatal arrhythmias. "
+                + ("Hold Digoxin now; halve the dose if it is restarted." if digoxin_toxic else "Mandatory 50% Digoxin dose reduction.")
             })
         if has_drug("clarithromycin") and (has_drug("atorvastatin") or has_drug("simvastatin")):
             major_interactions.append({
@@ -475,7 +513,7 @@ class ClinicalRuleEngine:
 
         # Digoxin monitoring
         if has_drug("digoxin"):
-            mandatory_monitoring.append("Serum Digoxin Trough Level: Target 0.5-0.9 ng/mL for HFrEF; recheck 7-10 days after 50% dose reduction with Amiodarone.")
+            mandatory_monitoring.append("Serum Digoxin Level: Repeat it before any restart, at least 6 hours after the last dose." if digoxin_toxic else "Serum Digoxin Trough Level: Target 0.5-0.9 ng/mL for HFrEF; recheck 7-10 days after 50% dose reduction with Amiodarone.")
 
         # Statin + Macrolide monitoring
         if has_drug("atorvastatin") or has_drug("simvastatin") or has_drug("clarithromycin") or has_drug("fluconazole"):
