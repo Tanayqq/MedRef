@@ -38,8 +38,8 @@ class ClinicalRuleEngine:
                 labs["egfr"] = float(egfr_match.group(1))
                 
         if "potassium" not in labs and "k" not in labs:
-            # Not "week 6", "vitamin K 10 mg" or "potassium 20 mEq" (a dose)
-            k_match = regex.search(r'(?:potassium|(?<!vitamin )\bk)\+?(?:\s*\([^\)]*\))?(?:\s*(?:[=:|]|is|level|of)(?![a-z]))*\s*([0-9]+(?:\.[0-9]+)?)(?![0-9.]*\s*(?:mg|meq(?!\s*/)))', q_lower)
+            # Not "week 6", "vitamin K 10 mg" or "potassium 20 mEq": a dose, not a blood level
+            k_match = regex.search(r'(?:potassium|(?<!vitamin )\bk(?=[\s+=:(]))\+?(?:\s*\([^\)]*\))?(?:\s*(?:[=:|]|is|level|of)(?![a-z]))*\s*([0-9](?:\.[0-9]+)?)(?![0-9]|[0-9.]*\s*(?:mg|meq\s+(?:tab|cap|supp|oral|daily|once|twice|bid|po\b)))', q_lower)
             if k_match:
                 labs["potassium"] = float(k_match.group(1))
                 

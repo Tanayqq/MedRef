@@ -1,4 +1,5 @@
 """MedRef may only use patient details the question gives, and never calls a drug safe on its own."""
+import re
 from types import SimpleNamespace
 
 import groq
@@ -40,7 +41,7 @@ def test_question_without_lab_values_gets_the_ai_answer_only(usecase, question, 
 
 @pytest.mark.parametrize("question", [
     "Patient at week 6 of pregnancy on metformin", "Patient on warfarin given vitamin K 10 mg",
-    "Patient takes potassium 20 mEq tablets", "Patient with CKD stage 4, stroke risk 3",
+    "Patient takes potassium 20 mEq", "Patient takes potassium 8 mEq tablets", "Patient with CKD stage 4, stroke risk 3", "Patient given phytomenadione (K1)",
 ])
 def test_other_numbers_are_not_read_as_lab_values(question):
     assert rules(question)["labs"] == {}
@@ -48,6 +49,8 @@ def test_other_numbers_are_not_read_as_lab_values(question):
 
 @pytest.mark.parametrize("question, labs", [
     ("potassium level is 6.2 and eGFR of 25", {"potassium": 6.2, "egfr": 25.0}),
+    ("patient with potassium 6.2 mEq", {"potassium": 6.2}),
+    ("K 6, GFR 29.5", {"potassium": 6.0, "egfr": 29.5}),
     ("K+ 5.6 mEq/L, eGFR: 48", {"potassium": 5.6, "egfr": 48.0}),
     ("eGFR (CKD-EPI) = 22, serum potassium (fasting) 4.9.", {"potassium": 4.9, "egfr": 22.0}),
 ])
@@ -62,6 +65,8 @@ def test_real_hazards_are_shown_once_above_the_ai_answer(usecase):
     assert "| Metoprolol Succinate | NOT CHECKED |" in answer
     assert "Severe Hyperkalemia" in answer
     assert answer.count("1. Immediate Life-Threatening Problems") == 1
+    # The website makes a tab of every line that starts like this (parseMarkdownReport in App.tsx)
+    assert re.findall(r"\n\s*(?:\*\*|### )([A-Z][\w -]+)", "\n" + answer) == ["Built-in safety rules", "Metformin"]
     assert answer.index("STOP") < answer.index("Lactic acidosis has been reported.")
 
 
@@ -80,11 +85,11 @@ def test_rules_never_clear_a_drug_or_quote_a_missing_value():
     assert "severe AKI/CKD" not in found and "Renal impairment" not in found
 
 
-def test_ai_is_told_not_to_assume_a_verdict(usecase):
-    question = "Patient on pantoprazole"
-    prompt = usecase._build_prompt("", question, mode="PATIENT_SCENARIO", rule_decisions=rules(question, "pantoprazole"))
-    assert "NOT ENOUGH INFORMATION" in prompt
-    assert "Action = " not in prompt and "Class 1A GDMT" not in prompt and "None identified in context.\n\n### 4" not in prompt
+@pytest.mark.parametrize("mode", ["DRUG_CHAT", "PATIENT_SCENARIO", "INTERACTION_CHECK", "CLINICAL_GUIDELINE"])
+def test_ai_is_never_asked_for_a_verdict(usecase, mode):
+    prompt = usecase._build_prompt("", "Patient on pantoprazole", mode=mode)
+    assert "CONTINUE" not in prompt and "GDMT" not in prompt
+    assert "NEVER write that a drug is safe" in prompt
 
 
 def test_each_fact_keeps_the_name_of_its_drug(usecase):
@@ -93,10 +98,8 @@ def test_each_fact_keeps_the_name_of_its_drug(usecase):
     assert answer == "### Warfarin\n#### Warnings\nBleeding.\n### Ibuprofen\n#### Warnings\nStomach ulcers."
 
 
-def test_ai_writes_no_second_report_under_the_rule_report(usecase):
-    question = "Patient with eGFR 25 on metformin"
-    prompt = usecase._build_prompt("", question, mode="PATIENT_SCENARIO", rule_decisions=rules(question, "metformin"))
-    assert "Medication-by-Medication Review" not in prompt and "CITATIONS ARE MANDATORY" in prompt
+def test_hazard_is_shown_without_the_word_patient(usecase):
+    assert "| Metformin XR | STOP |" in shown(usecase, "60-year-old on metformin, eGFR 20", "metformin")
 
 
 def groq_with(reply):

@@ -1244,131 +1244,10 @@ class ProcessClinicalQueryUseCase:
         
         return context_str, citations, final_docs, retrieve_time, confidence, retrieval_stats, citation_map
 
-    def _build_prompt(self, context_str: str, question: str, mode: str = "DRUG_CHAT", rule_decisions: Dict[str, Any] = None) -> str:
-        # Under a rule report the AI only adds label facts: a second verdict table could contradict the first
-        is_scenario_mode = mode and mode.upper() in ["INTERACTION_CHECK", "PATIENT_SCENARIO", "CLINICAL_GUIDELINE"] and not self._shows_rule_report(question, rule_decisions)
+    def _build_prompt(self, context_str: str, question: str, mode: str = "DRUG_CHAT") -> str:
+        # The AI is only asked for label facts. STOP/HOLD verdicts come from the rule report (_shows_rule_report):
+        # asked for a verdict per drug, the AI wrote CONTINUE whenever it found nothing against one.
         is_disease_mode = mode and mode.upper() in ["DISEASE_CHAT", "RESEARCH_LITERATURE", "SYMPTOM_CHAT"]
-        
-        rule_directives = ""
-        findings = {med: info for med, info in ((rule_decisions or {}).get("decisions") or {}).items() if info.get("action") != "NOT CHECKED"}
-        if findings:
-            rule_directives = "\n----------------------------------------------------\nDETERMINISTIC CLINICAL RULE ENGINE CALCULATIONS\n----------------------------------------------------\n"
-            rule_directives += "The backend Clinical Rule Engine has calculated mandatory medication decisions based on patient labs/interactions:\n"
-            for med, info in findings.items():
-                rule_directives += f" - {med}: Action = {info['action']} | Clinical Reason = {info['reason']}\n"
-            rule_directives += "\nCRITICAL DIRECTIVE: In Section 2 table, you MUST use the EXACT Action calculated above for each of these drugs. Synthesize the narrative explanation and citation from retrieved context.\n"
-
-        if rule_decisions and rule_decisions.get("major_interactions"):
-            rule_directives += "\n----------------------------------------------------\nMANDATORY DRUG INTERACTIONS (Section 3)\n----------------------------------------------------\n"
-            rule_directives += "You MUST list ALL of the following interactions in Section 3. Do NOT omit any:\n"
-            for ix in rule_decisions["major_interactions"]:
-                rule_directives += f" - [{ix['severity']}] {ix['pair']}: {ix['mechanism']}\n"
-
-        if rule_decisions and rule_decisions.get("mandatory_monitoring"):
-            rule_directives += "\n----------------------------------------------------\nMANDATORY MONITORING PARAMETERS (Section 7)\n----------------------------------------------------\n"
-            rule_directives += "You MUST include ALL of the following monitoring items in Section 7:\n"
-            for m in rule_decisions["mandatory_monitoring"]:
-                rule_directives += f" - {m}\n"
-
-        if rule_decisions and rule_decisions.get("immediate_dangers"):
-            rule_directives += "\n----------------------------------------------------\nIMMEDIATE LIFE-THREATENING HAZARDS (Section 1)\n----------------------------------------------------\n"
-            for d in rule_decisions["immediate_dangers"]:
-                rule_directives += f" ⚠️ {d}\n"
-
-        # Pre-format Deterministic Markdown Blocks for Section 3 and Section 7
-        major_interactions_md = ""
-        if rule_decisions and rule_decisions.get("major_interactions"):
-            for ix in rule_decisions["major_interactions"]:
-                major_interactions_md += f"* **{ix['pair']}** ({ix['severity']}): {ix['mechanism']}\n"
-        else:
-            major_interactions_md = "[List every clinically significant interaction in the documents, with citations. If there are none, write: Not found in available sources.]"
-
-        mandatory_monitoring_md = ""
-        if rule_decisions and rule_decisions.get("mandatory_monitoring"):
-            for m in rule_decisions["mandatory_monitoring"]:
-                mandatory_monitoring_md += f"* {m}\n"
-        else:
-            mandatory_monitoring_md = "[List the monitoring the documents call for, with citations. If there is none, write: Not found in available sources.]"
-
-        if is_scenario_mode:
-            return f"""Context:
-{context_str}
-
-Question: {question}
-
-You are MedRef, a clinical retrieval-augmented decision support assistant.
-Your ONLY responsibility is to synthesize recommendations from the retrieved evidence.
-NEVER invent facts. NEVER infer guidelines that are not retrieved. NEVER recommend medications that are not listed in the patient's medication list.
-If evidence is insufficient, explicitly state: "Insufficient evidence available in retrieved sources." instead of guessing.
-
-{rule_directives}
-----------------------------------------------------
-PRIORITY RULE #1: PATIENT-SPECIFIC OVERRIDES
-----------------------------------------------------
-Patient-specific information ALWAYS overrides generic guideline examples.
-Never copy laboratory values from retrieved documents.
-Only use the patient's supplied: laboratory values, medication list, diagnoses, age, renal function, electrolyte values, vital signs.
-
-----------------------------------------------------
-PRIORITY RULE #2: MEDICATION COMPLETENESS
-----------------------------------------------------
-You MUST evaluate EVERY medication individually.
-For EVERY medication listed by the user, produce EXACTLY ONE action.
-Allowed actions: CONTINUE, HOLD, STOP, REDUCE DOSE, INCREASE DOSE, NOT ENOUGH INFORMATION.
-Use CONTINUE only when a cited document supports it for the details this question gives.
-If a value that matters (such as eGFR or potassium) is not in the question, use NOT ENOUGH INFORMATION and name what is missing. Never assume a normal value.
-Never call a medication safe because nothing against it was retrieved.
-Never omit a medication.
-
-----------------------------------------------------
-MEDICATION STATE AWARENESS
-----------------------------------------------------
-If a medication is already prescribed:
-NEVER say "Start", "Initiate", or "Begin"!
-Instead determine whether to: Continue, Hold, Stop, Reduce dose, Increase dose.
-
-----------------------------------------------------
-DUPLICATE PREVENTION & GUIDELINE CONTAMINATION FILTER
-----------------------------------------------------
-Each medication may appear ONLY ONCE inside Medication Review.
-Only use guidelines relevant to the patient's diseases. Never insert recommendations from unrelated specialties (e.g. Sepsis, Asthma, COPD, Stroke unless patient has those diseases).
-
-----------------------------------------------------
-CITATION & COVERAGE RULES
-----------------------------------------------------
-Every clinical recommendation MUST have at least one supporting citation in square brackets [1], [2].
-List every clinically significant drug interaction. Review every medication for renal and electrolyte issues.
-
-----------------------------------------------------
-MANDATORY OUTPUT FORMAT
-----------------------------------------------------
-You MUST output using this EXACT structure:
-
-### 1. Immediate Life-Threatening Problems
-[Rank only the highest priority clinical hazards/dangers, or state 'None identified in context.']
-
-### 2. Medication-by-Medication Review
-| Medication | Action | Reason | Citation |
-[Include EXACTLY ONE row for EVERY medication listed in the prompt. Allowed actions: CONTINUE, HOLD, STOP, REDUCE DOSE, INCREASE DOSE, NOT ENOUGH INFORMATION.]
-
-### 3. Major Drug Interactions
-{major_interactions_md}
-
-### 4. Renal Dosing Issues
-[Renal contraindications, dose adjustments based on eGFR.]
-
-### 5. Electrolyte Issues
-[Review medications affecting Potassium, Sodium, Magnesium, Creatinine.]
-
-### 6. Guideline Recommendations
-[Guideline recommendations found in the documents, with citations. If there are none, write: Not found in available sources.]
-
-### 7. Required Monitoring
-{mandatory_monitoring_md}
-
-### 8. Overall Clinical Summary
-[Concise executive synthesis.]
-"""
 
         if is_disease_mode:
             return f"""Context:
@@ -1435,13 +1314,16 @@ CRITICAL RULES:
    Do NOT write anything else. Do NOT use your training knowledge to fill in the section.
    Do NOT invent dosing, drug interactions, contraindications, or warnings.
    Do NOT extrapolate or paraphrase beyond what the documents say.
+   Do NOT decide whether this patient may take, continue or stop a drug. Report what the documents say about it.
+   NEVER write that a drug is safe, or that two drugs do not interact, because the documents do not mention a problem.
 
 3. SECTION BOUNDARIES ARE ABSOLUTE.
    Each section must ONLY use documents listed under that same category.
    - NEVER use a "drug interactions" document for a "Dosing" section.
    - NEVER use a "warnings" document for a "Drug Interactions" section.
    - NEVER cross-pollinate facts between sections.
-   - The one exception: put facts from "Special Populations" documents under "Warnings", and name the patient group.
+   - The exceptions: put facts from "Special Populations" documents under "Warnings", and name the patient group.
+     Put facts from guideline documents under the section they are about, and name the guideline.
 
 4. NEVER MIX DRUGS.
    Facts about one drug must NEVER appear under another drug's section.
@@ -1601,10 +1483,10 @@ CRITICAL RULES:
         }
 
     @staticmethod
-    def _shows_rule_report(question_text: str, rule_decisions: Optional[Dict[str, Any]]) -> bool:
+    def _shows_rule_report(rule_decisions: Optional[Dict[str, Any]]) -> bool:
         """The 8-section report shows what the built-in rules found. With no finding, the AI's cited answer stands alone."""
         found = rule_decisions or {}
-        return any(w in question_text.lower() for w in ("patient", "male")) and bool(
+        return bool(
             found.get("immediate_dangers") or found.get("major_interactions")
             or any(d.get("action") != "NOT CHECKED" for d in found.get("decisions", {}).values())
         )
@@ -1926,7 +1808,7 @@ CRITICAL RULES:
             # Strict No-Fallback Policy: If no verified chunk passed ClaimContract verification for this drug, return empty string (Evidence Unavailable)
             return ""
 
-        if ProcessClinicalQueryUseCase._shows_rule_report(question_text, rule_decisions):
+        if ProcessClinicalQueryUseCase._shows_rule_report(rule_decisions):
             # --------------------------------------------------------------------
             # DETERMINISTIC 8-SECTION CLINICAL RESPONSE ASSEMBLY
             # --------------------------------------------------------------------
@@ -2034,11 +1916,12 @@ CRITICAL RULES:
             if _reduce_drugs: sec8_parts.append(f"**Reduce dose**: {', '.join(_reduce_drugs)}.")
             if _unchecked_drugs: sec8_parts.append(f"**Not checked by a built-in rule**: {', '.join(_unchecked_drugs)}.")
             sec8_body = " ".join(sec8_parts) or "See the hazards and interactions above."
-            sec8_text = f"**8. Overall Clinical Summary**\n{sec8_body}\n"
+            # "- ": the website starts a new drug tab at a line that begins with bold text
+            sec8_text = f"**8. Overall Clinical Summary**\n- {sec8_body}\n"
 
             answer_text = (
-                sec1_text + sec2_text + sec3_text + sec4_text + sec5_text + sec6_text + sec7_text + sec8_text
-                + "\n**From the drug labels (AI summary):**\n\n" + answer_text
+                "### Built-in safety rules\n\n" + sec1_text + sec2_text + sec3_text + sec4_text + sec5_text + sec6_text + sec7_text + sec8_text
+                + "\nThe drug label facts that follow are an AI summary with its sources.\n\n" + answer_text
             )
 
         answer_text = regex.sub(r'#{3,4}\s*[0-9]+\.\s*(?=#{3,4}\s*[0-9]+\.)', '', answer_text)
@@ -2779,13 +2662,13 @@ CRITICAL RULES:
             detected_drugs_list = []
         rule_decisions = ClinicalRuleEngine.evaluate_patient_medications(query.question, detected_drugs_list)
         
-        prompt = self._build_prompt(context_str, query.question, mode=effective_mode, rule_decisions=rule_decisions)
+        prompt = self._build_prompt(context_str, query.question, mode=effective_mode)
         
         # Prompt length safety guard for Groq token limits (~14,000 chars total prompt max)
         if len(prompt) > 14000:
             logger.info("prompt_length_exceeded_safety_limit", original_len=len(prompt))
             compressed_context = context_str[:5500] + "\n\n...[Context truncated to comply with LLM token limits]..."
-            prompt = self._build_prompt(compressed_context, query.question, mode=effective_mode, rule_decisions=rule_decisions)
+            prompt = self._build_prompt(compressed_context, query.question, mode=effective_mode)
 
         logger.info("generating_answer_via_llm", provider=settings.ACTIVE_LLM_PROVIDER, prompt_version=self.prompt_version)
         # --- LLM Generation with Retry ---
@@ -2806,7 +2689,7 @@ CRITICAL RULES:
                 logger.warning("llm_generation_error_fallback_triggered", error=str(gen_err))
                 try:
                     compressed_context = context_str[:4000] + "\n\n...[Context compressed to comply with Groq token limits]..."
-                    fallback_prompt = self._build_prompt(compressed_context, query.question, mode=effective_mode, rule_decisions=rule_decisions)
+                    fallback_prompt = self._build_prompt(compressed_context, query.question, mode=effective_mode)
                     answer_text = self.llm.generate(fallback_prompt)
                 except Exception as fallback_err:
                     logger.error("llm_fallback_generation_failed", error=str(fallback_err))
@@ -2857,7 +2740,7 @@ CRITICAL RULES:
                 validation_errors.append(err_msg)
                 logger.warning("medication_completeness_failed", attempt=attempt, missing_drugs=missing_drugs)
                 if not last_attempt:
-                    prompt += f"\n\n[CRITICAL POST-GENERATION VALIDATION FAILURE]: Your previous attempt omitted these prescribed medications: {', '.join(missing_drugs)}. You MUST evaluate EVERY drug in the prompt and include a row for each in Section 2 table!"
+                    prompt += f"\n\n[CRITICAL POST-GENERATION VALIDATION FAILURE]: Your previous attempt omitted these prescribed medications: {', '.join(missing_drugs)}. Give EVERY drug in the question its own ### section."
                     continue
             
             if coverage >= 0.95 or is_non_drug_mode or last_attempt:
