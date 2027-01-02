@@ -58,6 +58,59 @@ def test_given_lab_values_are_read(question, labs):
     assert rules(question)["labs"] == labs
 
 
+@pytest.mark.parametrize("question, level", [
+    ("Patient on Digoxin 0.25mg and Amiodarone 200mg has Digoxin 3.2 ng/mL with nausea", 3.2),
+    ("digoxin 0.25 mg daily, level 3.2 ng/mL", 3.2), ("digoxin 0.25 mg once daily and has a level of 2.8", 2.8),
+    ("digoxin level 3.2 with nausea", 3.2), ("the level of digoxin is 3.1", 3.1), ("elevated digoxin (3.2 ng/mL)", 3.2),
+    ("Lanoxin level > 2.5", 2.5), ("digoxin level came back at 4.1 µg/L", 4.1), ("digoxin level of 3", 3.0), ("digoxin level 0.5-0.9 ng/mL", 0.5),
+    ("digoxin level 2.5 to 3 ng/mL", 2.5), ("digoxin level greater than 4", 4.0),
+])
+def test_given_digoxin_level_is_read(question, level):
+    assert rules(question)["labs"] == {"digoxin": level}
+
+
+@pytest.mark.parametrize("question", [
+    "digoxin 0.25 mg daily", "digoxin 125 mcg", "digoxin 62.5 mcg/day", "digoxin 12.5 mcg/kg", "on digoxin, INR 3.2", "digoxin, age 72",
+    "digoxin level 6-8 hours after the dose", "digoxin level in 7 days", "digoxin level 3 times a week", "digoxin level 2.3 nmol/L", "digoxin level 900 ng/L", "digoxin level 90 ng/dL", "digoxin level not above 3", "digoxin level below 3",
+    "digoxin 0.25 mg and tacrolimus level 12 ng/mL", "digoxin 0.25 mg daily, troponin 3.2 ng/mL",
+])
+def test_other_numbers_are_not_read_as_a_digoxin_level(question):
+    assert "digoxin" not in rules(question)["labs"]
+
+
+def test_toxic_digoxin_level_stops_the_drug(usecase):
+    answer = shown(usecase, "Patient on digoxin 0.25mg and amiodarone has digoxin 3.2 ng/mL with nausea", "digoxin", "amiodarone")
+    assert "POSSIBLE DIGOXIN TOXICITY (digoxin level: 3.2 ng/mL)" in answer.split("2. Medication")[0]
+    # The stored digoxin passage does not state the danger level, so it must not be cited for it
+    assert re.search(r"\| Digoxin \| HOLD \| [^|]+ \| Evidence Unavailable \|", answer)
+    assert "Mandatory 50%" not in answer and "after 50% dose reduction" not in answer
+
+
+@pytest.mark.parametrize("section, text, citation", [
+    ("Warnings", "Toxicity is usually associated with digoxin levels greater than 2 ng/mL.", "[1]"),
+    ("Indications", "Digoxin is indicated for the treatment of mild to moderate heart failure in adults.", "Evidence Unavailable"),
+    ("Warnings", "Above 1.2 ng/mL, digoxin toxicity and other adverse reactions may increase.", "Evidence Unavailable"),
+])
+def test_only_a_passage_with_the_limit_is_cited_for_it(usecase, section, text, citation):
+    sources = CitationMap()
+    sources.add_entry(uuid="1", citation_number="1", source="DailyMed", drug="Digoxin", section=section, text=text)
+    question = "Patient on digoxin 0.25mg and amiodarone has digoxin 3.2 ng/mL"
+    answer = usecase._post_process_and_validate(AI_ANSWER, [], sources, question_text=question, rule_decisions=rules(question, "digoxin", "amiodarone"))[0]
+    assert next(line for line in answer.splitlines() if line.startswith("| Digoxin |")).split("|")[-2].strip() == citation
+
+
+def test_level_above_2_by_brand_name_gets_the_whole_warning():
+    found = rules("Patient with a Lanoxin level > 2 ng/mL")
+    assert "above 2.0 ng/mL" in found["immediate_dangers"][0] and found["decisions"]["Digoxin"]["action"] == "HOLD"
+    assert any("before any restart" in line for line in found["mandatory_monitoring"])
+
+
+def test_digoxin_level_up_to_2_is_not_called_toxic():
+    for level in ("0.8", "2.0"):
+        found = rules(f"Patient on digoxin and amiodarone, digoxin level {level} ng/mL", "digoxin", "amiodarone")
+        assert found["immediate_dangers"] == [] and found["decisions"]["Digoxin"]["action"] == "REDUCE DOSE"
+
+
 def test_real_hazards_are_shown_once_above_the_ai_answer(usecase):
     answer = shown(usecase, "Patient with eGFR 25 and potassium 6.2 on metformin, spironolactone and metoprolol", "metformin", "spironolactone", "metoprolol")
     assert "| Metformin XR | STOP |" in answer

@@ -1,0 +1,482 @@
+[
+ {
+  "query": "My wife is expecting. Can she keep taking granisetron?",
+  "expected_drug": "Granisetron",
+  "expected_section": "pregnancy"
+ },
+ {
+  "query": "Could benazepril harm an unborn baby?",
+  "expected_drug": "Benazepril",
+  "expected_section": "pregnancy"
+ },
+ {
+  "query": "diphenoxylate atropine and pregnancy: what are the risks?",
+  "expected_drug": "Diphenoxylate atropine",
+  "expected_section": "pregnancy"
+ },
+ {
+  "query": "Should a woman stop chlorthalidone if she becomes pregnant?",
+  "expected_drug": "Chlorthalidone",
+  "expected_section": "pregnancy"
+ },
+ {
+  "query": "My wife is expecting. Can she keep taking nintedanib?",
+  "expected_drug": "Nintedanib",
+  "expected_section": "pregnancy"
+ },
+ {
+  "query": "Could vericiguat harm an unborn baby?",
+  "expected_drug": "Vericiguat",
+  "expected_section": "pregnancy"
+ },
+ {
+  "query": "tamsulosin and pregnancy: what are the risks?",
+  "expected_drug": "Tamsulosin",
+  "expected_section": "pregnancy"
+ },
+ {
+  "query": "Should a woman stop levetiracetam if she becomes pregnant?",
+  "expected_drug": "Levetiracetam",
+  "expected_section": "pregnancy"
+ },
+ {
+  "query": "Does fremanezumab pass into breast milk?",
+  "expected_drug": "Fremanezumab",
+  "expected_section": "lactation"
+ },
+ {
+  "query": "Is ampicillin okay for a nursing mother?",
+  "expected_drug": "Ampicillin",
+  "expected_section": "lactation"
+ },
+ {
+  "query": "Can I breastfeed my newborn while on telmisartan?",
+  "expected_drug": "Telmisartan",
+  "expected_section": "lactation"
+ },
+ {
+  "query": "meropenem during breastfeeding",
+  "expected_drug": "Meropenem",
+  "expected_section": "lactation"
+ },
+ {
+  "query": "Does mometasone pass into breast milk?",
+  "expected_drug": "Mometasone",
+  "expected_section": "lactation"
+ },
+ {
+  "query": "Is etoposide okay for a nursing mother?",
+  "expected_drug": "Etoposide",
+  "expected_section": "lactation"
+ },
+ {
+  "query": "Can I breastfeed my newborn while on miglitol?",
+  "expected_drug": "Miglitol",
+  "expected_section": "lactation"
+ },
+ {
+  "query": "baricitinib during breastfeeding",
+  "expected_drug": "Baricitinib",
+  "expected_section": "lactation"
+ },
+ {
+  "query": "When should pembrolizumab be avoided completely?",
+  "expected_drug": "Pembrolizumab",
+  "expected_section": "contraindications"
+ },
+ {
+  "query": "In which patients must leuprolide never be used?",
+  "expected_drug": "Leuprolide",
+  "expected_section": "contraindications"
+ },
+ {
+  "query": "dalbavancin contraindications",
+  "expected_drug": "Dalbavancin",
+  "expected_section": "contraindications"
+ },
+ {
+  "query": "What conditions rule out using dronedarone?",
+  "expected_drug": "Dronedarone",
+  "expected_section": "contraindications"
+ },
+ {
+  "query": "When should cilostazol be avoided completely?",
+  "expected_drug": "Cilostazol",
+  "expected_section": "contraindications"
+ },
+ {
+  "query": "In which patients must diroximel fumarate never be used?",
+  "expected_drug": "Diroximel fumarate",
+  "expected_section": "contraindications"
+ },
+ {
+  "query": "palonosetron contraindications",
+  "expected_drug": "Palonosetron",
+  "expected_section": "contraindications"
+ },
+ {
+  "query": "What conditions rule out using dupilumab?",
+  "expected_drug": "Dupilumab",
+  "expected_section": "contraindications"
+ },
+ {
+  "query": "How much ustekinumab should an adult take each day?",
+  "expected_drug": "Ustekinumab",
+  "expected_section": "dosage_and_administration"
+ },
+ {
+  "query": "What is the starting dose of modafinil?",
+  "expected_drug": "Modafinil",
+  "expected_section": "dosage_and_administration"
+ },
+ {
+  "query": "How many times a day is gefitinib given?",
+  "expected_drug": "Gefitinib",
+  "expected_section": "dosage_and_administration"
+ },
+ {
+  "query": "tolterodine recommended dosage",
+  "expected_drug": "Tolterodine",
+  "expected_section": "dosage_and_administration"
+ },
+ {
+  "query": "How much tildrakizumab should an adult take each day?",
+  "expected_drug": "Tildrakizumab",
+  "expected_section": "dosage_and_administration"
+ },
+ {
+  "query": "What is the starting dose of pramipexole?",
+  "expected_drug": "Pramipexole",
+  "expected_section": "dosage_and_administration"
+ },
+ {
+  "query": "How many times a day is zolmitriptan given?",
+  "expected_drug": "Zolmitriptan",
+  "expected_section": "dosage_and_administration"
+ },
+ {
+  "query": "oseltamivir recommended dosage",
+  "expected_drug": "Oseltamivir",
+  "expected_section": "dosage_and_administration"
+ },
+ {
+  "query": "What should not be taken together with rizatriptan?",
+  "expected_drug": "Rizatriptan",
+  "expected_section": "drug_interactions"
+ },
+ {
+  "query": "Does linagliptin interact with other drugs?",
+  "expected_drug": "Linagliptin",
+  "expected_section": "drug_interactions"
+ },
+ {
+  "query": "Can phenytoin be combined with other medicines?",
+  "expected_drug": "Phenytoin",
+  "expected_section": "drug_interactions"
+ },
+ {
+  "query": "degarelix drug interactions",
+  "expected_drug": "Degarelix",
+  "expected_section": "drug_interactions"
+ },
+ {
+  "query": "What should not be taken together with raloxifene?",
+  "expected_drug": "Raloxifene",
+  "expected_section": "drug_interactions"
+ },
+ {
+  "query": "Does sacubitril valsartan interact with other drugs?",
+  "expected_drug": "Sacubitril valsartan",
+  "expected_section": "drug_interactions"
+ },
+ {
+  "query": "Can secukinumab be combined with other medicines?",
+  "expected_drug": "Secukinumab",
+  "expected_section": "drug_interactions"
+ },
+ {
+  "query": "irinotecan drug interactions",
+  "expected_drug": "Irinotecan",
+  "expected_section": "drug_interactions"
+ },
+ {
+  "query": "What temperature should solriamfetol be kept at?",
+  "expected_drug": "Solriamfetol",
+  "expected_section": "storage"
+ },
+ {
+  "query": "Does ampicillin sulbactam need to be refrigerated?",
+  "expected_drug": "Ampicillin sulbactam",
+  "expected_section": "storage"
+ },
+ {
+  "query": "cefepime storage instructions",
+  "expected_drug": "Cefepime",
+  "expected_section": "storage"
+ },
+ {
+  "query": "Where should I keep my siponimod at home?",
+  "expected_drug": "Siponimod",
+  "expected_section": "storage"
+ },
+ {
+  "query": "What temperature should atenolol be kept at?",
+  "expected_drug": "Atenolol",
+  "expected_section": "storage"
+ },
+ {
+  "query": "Does alfuzosin need to be refrigerated?",
+  "expected_drug": "Alfuzosin",
+  "expected_section": "storage"
+ },
+ {
+  "query": "plecanatide storage instructions",
+  "expected_drug": "Plecanatide",
+  "expected_section": "storage"
+ },
+ {
+  "query": "Where should I keep my methotrexate at home?",
+  "expected_drug": "Methotrexate",
+  "expected_section": "storage"
+ },
+ {
+  "query": "Is voriconazole approved for kids?",
+  "expected_drug": "Voriconazole",
+  "expected_section": "pediatric_use"
+ },
+ {
+  "query": "Is sucralfate safe for a 6 year old?",
+  "expected_drug": "Sucralfate",
+  "expected_section": "pediatric_use"
+ },
+ {
+  "query": "ketoconazole use in paediatric patients",
+  "expected_drug": "Ketoconazole",
+  "expected_section": "pediatric_use"
+ },
+ {
+  "query": "Has pregabalin been tested in adolescents?",
+  "expected_drug": "Pregabalin",
+  "expected_section": "pediatric_use"
+ },
+ {
+  "query": "Is pomalidomide approved for kids?",
+  "expected_drug": "Pomalidomide",
+  "expected_section": "pediatric_use"
+ },
+ {
+  "query": "Is finasteride safe for a 6 year old?",
+  "expected_drug": "Finasteride",
+  "expected_section": "pediatric_use"
+ },
+ {
+  "query": "ampicillin use in paediatric patients",
+  "expected_drug": "Ampicillin",
+  "expected_section": "pediatric_use"
+ },
+ {
+  "query": "Has zileuton been tested in adolescents?",
+  "expected_drug": "Zileuton",
+  "expected_section": "pediatric_use"
+ },
+ {
+  "query": "Does dexmethylphenidate need a lower dose when the kidneys are weak?",
+  "expected_drug": "Dexmethylphenidate",
+  "expected_section": "renal_impairment"
+ },
+ {
+  "query": "aprepitant in chronic kidney disease",
+  "expected_drug": "Aprepitant",
+  "expected_section": "renal_impairment"
+ },
+ {
+  "query": "Is oxcarbazepine safe with reduced creatinine clearance?",
+  "expected_drug": "Oxcarbazepine",
+  "expected_section": "renal_impairment"
+ },
+ {
+  "query": "ramipril in renal impairment",
+  "expected_drug": "Ramipril",
+  "expected_section": "renal_impairment"
+ },
+ {
+  "query": "Does exemestane need a lower dose when the kidneys are weak?",
+  "expected_drug": "Exemestane",
+  "expected_section": "renal_impairment"
+ },
+ {
+  "query": "insulin glulisine in chronic kidney disease",
+  "expected_drug": "Insulin glulisine",
+  "expected_section": "renal_impairment"
+ },
+ {
+  "query": "Is etoposide safe with reduced creatinine clearance?",
+  "expected_drug": "Etoposide",
+  "expected_section": "renal_impairment"
+ },
+ {
+  "query": "isavuconazonium in renal impairment",
+  "expected_drug": "Isavuconazonium",
+  "expected_section": "renal_impairment"
+ },
+ {
+  "query": "My grandfather is 80. Is eptinezumab safe for him?",
+  "expected_drug": "Eptinezumab",
+  "expected_section": "geriatric_use"
+ },
+ {
+  "query": "Do people over 65 react differently to perampanel?",
+  "expected_drug": "Perampanel",
+  "expected_section": "geriatric_use"
+ },
+ {
+  "query": "romosozumab in older adults",
+  "expected_drug": "Romosozumab",
+  "expected_section": "geriatric_use"
+ },
+ {
+  "query": "alfuzosin geriatric use",
+  "expected_drug": "Alfuzosin",
+  "expected_section": "geriatric_use"
+ },
+ {
+  "query": "My grandfather is 80. Is daratumumab safe for him?",
+  "expected_drug": "Daratumumab",
+  "expected_section": "geriatric_use"
+ },
+ {
+  "query": "Do people over 65 react differently to mycophenolate mofetil?",
+  "expected_drug": "Mycophenolate mofetil",
+  "expected_section": "geriatric_use"
+ },
+ {
+  "query": "guselkumab in older adults",
+  "expected_drug": "Guselkumab",
+  "expected_section": "geriatric_use"
+ },
+ {
+  "query": "posaconazole geriatric use",
+  "expected_drug": "Posaconazole",
+  "expected_section": "geriatric_use"
+ },
+ {
+  "query": "What unwanted effects can dutasteride cause?",
+  "expected_drug": "Dutasteride",
+  "expected_section": "adverse_reactions"
+ },
+ {
+  "query": "What problems do patients commonly report on ipratropium?",
+  "expected_drug": "Ipratropium",
+  "expected_section": "adverse_reactions"
+ },
+ {
+  "query": "ciprofloxacin adverse reactions",
+  "expected_drug": "Ciprofloxacin",
+  "expected_section": "adverse_reactions"
+ },
+ {
+  "query": "Does ivacaftor cause nausea or headache?",
+  "expected_drug": "Ivacaftor",
+  "expected_section": "adverse_reactions"
+ },
+ {
+  "query": "What unwanted effects can lisdexamfetamine cause?",
+  "expected_drug": "Lisdexamfetamine",
+  "expected_section": "adverse_reactions"
+ },
+ {
+  "query": "What problems do patients commonly report on oseltamivir?",
+  "expected_drug": "Oseltamivir",
+  "expected_section": "adverse_reactions"
+ },
+ {
+  "query": "tetracycline adverse reactions",
+  "expected_drug": "Tetracycline",
+  "expected_section": "adverse_reactions"
+ },
+ {
+  "query": "Does felodipine cause nausea or headache?",
+  "expected_drug": "Felodipine",
+  "expected_section": "adverse_reactions"
+ },
+ {
+  "query": "Why would a doctor prescribe bicalutamide?",
+  "expected_drug": "Bicalutamide",
+  "expected_section": "indications"
+ },
+ {
+  "query": "Which conditions does epirubicin treat?",
+  "expected_drug": "Epirubicin",
+  "expected_section": "indications"
+ },
+ {
+  "query": "clobazam indications",
+  "expected_drug": "Clobazam",
+  "expected_section": "indications"
+ },
+ {
+  "query": "What illness is oxcarbazepine meant for?",
+  "expected_drug": "Oxcarbazepine",
+  "expected_section": "indications"
+ },
+ {
+  "query": "Why would a doctor prescribe ipratropium?",
+  "expected_drug": "Ipratropium",
+  "expected_section": "indications"
+ },
+ {
+  "query": "Which conditions does lurasidone treat?",
+  "expected_drug": "Lurasidone",
+  "expected_section": "indications"
+ },
+ {
+  "query": "primidone indications",
+  "expected_drug": "Primidone",
+  "expected_section": "indications"
+ },
+ {
+  "query": "What illness is paxlovid meant for?",
+  "expected_drug": "Paxlovid",
+  "expected_section": "indications"
+ },
+ {
+  "query": "Is exemestane safe for someone with cirrhosis?",
+  "expected_drug": "Exemestane",
+  "expected_section": "hepatic_impairment"
+ },
+ {
+  "query": "Does liver damage change how ivabradine is used?",
+  "expected_drug": "Ivabradine",
+  "expected_section": "hepatic_impairment"
+ },
+ {
+  "query": "pomalidomide in hepatic impairment",
+  "expected_drug": "Pomalidomide",
+  "expected_section": "hepatic_impairment"
+ },
+ {
+  "query": "Can a patient with a bad liver take enzalutamide?",
+  "expected_drug": "Enzalutamide",
+  "expected_section": "hepatic_impairment"
+ },
+ {
+  "query": "Is dabrafenib safe for someone with cirrhosis?",
+  "expected_drug": "Dabrafenib",
+  "expected_section": "hepatic_impairment"
+ },
+ {
+  "query": "Does liver damage change how vilanterol is used?",
+  "expected_drug": "Vilanterol",
+  "expected_section": "hepatic_impairment"
+ },
+ {
+  "query": "sacubitril valsartan in hepatic impairment",
+  "expected_drug": "Sacubitril valsartan",
+  "expected_section": "hepatic_impairment"
+ },
+ {
+  "query": "Can a patient with a bad liver take losartan?",
+  "expected_drug": "Losartan",
+  "expected_section": "hepatic_impairment"
+ }
+]

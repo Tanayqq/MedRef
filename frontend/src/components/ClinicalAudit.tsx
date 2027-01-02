@@ -6,13 +6,14 @@ interface ClinicalAuditProps {
   metadata: any;
 }
 
+export const inMs = (seconds?: number) => seconds === undefined ? "–" : `${Math.round(seconds * 1000)} ms`;
+
 export function ClinicalAudit({ metadata }: ClinicalAuditProps) {
   const [isOpen, setIsOpen] = useState(false);
 
   if (!metadata) return null;
   const coverage = metadata.clinical_coverage || { sections: {}, overall_percentage: 0 };
   const trace = metadata.retrieval_trace || [];
-  const latency = metadata.latency_breakdown || {};
   const provenance = metadata.provenance_block || [];
 
   return (
@@ -63,20 +64,14 @@ export function ClinicalAudit({ metadata }: ClinicalAuditProps) {
               </h4>
               <div className="flex flex-col gap-1.5 text-[10px] font-mono-dash">
                 <div className="flex justify-between text-slate-400">
-                  <span>Alias Resolution</span><span>{latency.alias_resolution_ms || 0} ms</span>
+                  <span>Label Search</span><span>{inMs(metadata.retrieval_latency_sec)}</span>
                 </div>
                 <div className="flex justify-between text-slate-400">
-                  <span>Qdrant Search</span><span>{latency.vector_search_ms || 0} ms</span>
-                </div>
-                <div className="flex justify-between text-slate-400">
-                  <span>Cross Encoder</span><span>{latency.rerank_ms || 0} ms</span>
-                </div>
-                <div className="flex justify-between text-slate-400">
-                  <span>LLM Generation</span><span>{latency.generation_ms || 0} ms</span>
+                  <span>AI Answer</span><span>{inMs(metadata.llm_latency_sec)}</span>
                 </div>
                 <div className="h-px bg-slate-800 my-0.5" />
                 <div className="flex justify-between text-emerald-400 font-bold">
-                  <span>Total Response Time</span><span>{metadata.total_latency_sec ? (metadata.total_latency_sec * 1000).toFixed(2) : 0} ms</span>
+                  <span>Total Response Time</span><span>{inMs(metadata.total_latency_sec)}</span>
                 </div>
               </div>
             </div>

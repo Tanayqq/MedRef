@@ -1519,6 +1519,10 @@ CRITICAL RULES:
 
                 # Stage 2: Semantic Relationship Entailment Verification
 
+                # A label passage may only back the digoxin danger level if it states that level
+                if act_upper == "HOLD" and "digoxin level" in reas_lower:
+                    return bool(regex.search(r'(?<![0-9.])2(?:\.0)? ?ng/ml', e_text))  # not 1.2 or 12 ng/mL
+
                 # A. Pregnancy Claim Verification
                 if any(k in reas_lower for k in ["pregnant", "pregnancy", "fetal", "teratogen", "gestation", "boxed warning"]):
                     preg_predicates = ["pregnant", "pregnancy", "fetus", "fetal", "teratogen", "embryo", "gestation", "boxed warning", "discontinue when pregnancy", "fetal toxicity"]
@@ -1656,7 +1660,9 @@ CRITICAL RULES:
                 for target_d in tokens:
                     c_type = "INDICATION_GDMT"
                     req_ents = [target_d]
-                    if "pregnant" in d_reas.lower() or "pregnancy" in d_reas.lower():
+                    if "digoxin level" in d_reas.lower():
+                        c_type = "TOXICITY"
+                    elif "pregnant" in d_reas.lower() or "pregnancy" in d_reas.lower():
                         c_type = "PREGNANCY_CONTRAINDICATION"
                     elif "egfr" in d_reas.lower() or "renal" in d_reas.lower() or "mala" in d_reas.lower():
                         c_type = "RENAL_DOSING"
@@ -2482,14 +2488,7 @@ CRITICAL RULES:
                             "provider": "StructuredStore",
                             "prompt_version": "IdentityParser-v1.0",
                             "retrieval_confidence": "High",
-                            "confidence": "High",
-                            "latency_breakdown": {
-                                "alias_resolution_ms": round((time.time() - start_time) * 1000, 2),
-                                "identity_lookup_ms": round(total_latency * 1000, 2),
-                                "vector_search_ms": 0.0,
-                                "rerank_ms": 0.0,
-                                "generation_ms": 0.0
-                            }
+                            "confidence": "High"
                         }
                     )
 
@@ -2884,13 +2883,6 @@ CRITICAL RULES:
             "retrieval_confidence": confidence,
             "confidence": confidence,
             "retrieval_stats": retrieval_stats,
-            "latency_breakdown": {
-                "alias_resolution_ms": round(retrieval_time * 0.1 * 1000, 2),
-                "identity_lookup_ms": 0.0,
-                "vector_search_ms": round(retrieval_time * 0.9 * 1000, 2),
-                "rerank_ms": round(retrieval_time * 0.1 * 1000, 2),
-                "generation_ms": round(total_llm_time * 1000, 2)
-            },
             "audit": {
                 "query": query.question,
                 "detected_drug": retrieval_stats.get("resolved_drug"),
