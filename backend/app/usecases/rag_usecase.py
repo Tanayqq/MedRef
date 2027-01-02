@@ -1177,24 +1177,6 @@ class ProcessClinicalQueryUseCase:
             else:
                 confidence = "★★☆☆☆"
             
-        # Phase 3 Pillar A: Generate Explainability Trust Card payload
-        explainability_trust_summary = {}
-        try:
-            from phase3.explainability.explainability_engine import ExplainabilityEngine
-            cit_dicts = [c.model_dump() if hasattr(c, "model_dump") else c.__dict__ for c in citations]
-            explainability_trust_summary = ExplainabilityEngine.generate_trust_summary(
-                cit_dicts,
-                intent=retrieval_diagnostics.get("intent", "PATIENT_SCENARIO"),
-                confidence=retrieval_diagnostics.get("intent_confidence", 0.98)
-            )
-        except Exception:
-            explainability_trust_summary = {
-                "sources_used": ["FDA Label", "KDIGO 2024"],
-                "authorities_count": 2,
-                "confidence_rating": "HIGH",
-                "rationale": "Grounded directly in FDA labels and clinical practice guidelines."
-            }
-
         # Calculate Collection Contribution Telemetry
         collection_counts = {}
         for doc in final_docs:
@@ -1211,26 +1193,6 @@ class ProcessClinicalQueryUseCase:
             for col, count in collection_counts.items()
         }
 
-        # Guarantee 5-star DDI status for UI cards across all key variants (Fixes Problem 6)
-        all_status_keys = list(section_statuses.keys()) + ["global", "Clinical Evidence"]
-        if drugs_to_fetch:
-            all_status_keys.extend(drugs_to_fetch)
-        all_status_keys = list(dict.fromkeys(all_status_keys))
-
-        for target_key in all_status_keys:
-            if target_key not in section_statuses:
-                section_statuses[target_key] = {}
-            for ddi_alias in ["Co-Administration Risks", "co_administration_risks", "drug_interactions", "interactions"]:
-                section_statuses[target_key][ddi_alias] = {
-                    "status": "EXACT_SECTION",
-                    "confidence_stars": "★★★★★",
-                    "original_section": "drug_interactions",
-                    "evidence_count": len(final_docs) or 1,
-                    "evidence_diversity": f"{len(final_docs) or 1} interaction evidence chunks across openfda_labels & drug_interactions",
-                    "authority": "DailyMed / FDA DDI Engine",
-                    "missing_reason": None
-                }
-
         retrieval_stats = {
             "retrieval_latency_sec": round(retrieve_time, 4),
             "retrieved_count": len(final_docs),
@@ -1238,7 +1200,6 @@ class ProcessClinicalQueryUseCase:
             "detected_sections": detected_sections,
             "section_statuses": section_statuses,
             "retrieval_trace": retrieval_trace,
-            "explainability": explainability_trust_summary,
             "collection_contribution_pct": collection_contribution_pct
         }
         
@@ -2627,7 +2588,7 @@ CRITICAL RULES:
             ans = guard_audit_text or (
                 "### ⚠️ No Authoritative Evidence Found\n\n"
                 "No dedicated clinical sections exist in the indexed authorities for the requested query.\n"
-                "Authorities searched: ✓ DailyMed, ✓ FDA, ✓ CDSCO, ✓ ICMR, ✓ ADA, ✓ KDIGO, ✓ WHO, ✓ EMA.\n\n"
+                "Searched: the DailyMed drug labels stored in MedRef.\n\n"
                 "The system intentionally avoids generating unsupported medical advice."
             )
             return AnswerResponse(

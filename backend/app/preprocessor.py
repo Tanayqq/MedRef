@@ -14,10 +14,9 @@ def clean_chunk_content(text: str) -> str:
     text = re.sub(r'\bTable\s+\d+\b', '', text, flags=re.IGNORECASE)
     text = re.sub(r'\bFigure\s+\d+\b', '', text, flags=re.IGNORECASE)
 
-    # 3. Remove FDA decimal section numbering (e.g. 5.1, 5.2, 6.1) while preserving clinical values with units (% mg g mL kg mmol etc)
-    text = re.sub(r'\b\d+\.\d+(?!\s*(?:%|mg|g|mcg|ml|l|mmol|kg|m²|cells|hours|days|weeks|months|years|units))\b', '', text)
+    # Decimals stay: a section number (5.1) looks the same as a dose or a lab value, and losing one changes the facts
 
-    # Split into lines to process lists and collapse internal whitespace
+    # 3. Split into lines to process lists and collapse internal whitespace
     lines = text.split('\n')
     cleaned_lines = []
     
@@ -30,9 +29,9 @@ def clean_chunk_content(text: str) -> str:
         collapsed = re.sub(r'[ \t]+', ' ', stripped)
         
         # 4. Convert lists into plain bullets (e.g. 1. Hypersensitivity -> • Hypersensitivity)
-        # Handle lines starting with -, *, •, or numbered lists
-        match_bullet = re.match(r'^[-*•]\s*(.*)', collapsed)
-        match_num = re.match(r'^\d+\.?\s*(.*)', collapsed)
+        # Handle lines starting with -, *, •, or numbered lists, but not amounts ("2.5 mg", "10 mg", "-0.9")
+        match_bullet = re.match(r'^(?:[*•]\s*|-\s+)(.*)', collapsed)
+        match_num = re.match(r'^\d+\.\s+(\D.*)', collapsed)
         
         if match_bullet:
             content = match_bullet.group(1).strip()
@@ -50,7 +49,7 @@ def clean_chunk_content(text: str) -> str:
     final_lines = []
     for cl in cleaned_lines:
         # Strip trailing/leading punctuation for deduplication check to catch minor variations
-        norm = re.sub(r'[^\w\s]', '', cl).strip().lower()
+        norm = cl.strip("•.,;: ").lower()
         if norm not in seen:
             seen.add(norm)
             final_lines.append(cl)

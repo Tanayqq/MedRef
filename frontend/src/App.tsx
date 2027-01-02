@@ -11,7 +11,6 @@ import {
   Loader2, 
   ChevronDown, 
   ChevronUp,
-  Folder,
   Database,
   Terminal,
   FileText,
@@ -361,7 +360,7 @@ function CustomTextRenderer({
   }
 
   // Split text by lines to preserve format/bullet lists
-  const lines = text.split('\n').filter(l => l.trim().length > 0);
+  const lines = text.split('\n').filter(l => l.trim().length > 0 && !/^\|[-|: ]+\|$/.test(l.trim()));
 
   const handleCitationClick = (e: React.MouseEvent, docId: string) => {
     e.preventDefault();
@@ -404,11 +403,15 @@ function CustomTextRenderer({
     <div className="space-y-2">
       {lines.map((line, lIdx) => {
         // Detect if line is bullet-like
-        const isBullet = line.trim().startsWith("-") || line.trim().startsWith("*");
+        const isBullet = /^\s*[-*]\s/.test(line);
         // Strip bullet prefixes
         let lineText = line;
         if (isBullet) {
           lineText = line.trim().replace(/^[-*]\s*/, "");
+        } else if (/^#+\s/.test(line)) {
+          lineText = `**${line.replace(/^#+\s+/, "")}**`;
+        } else if (line.startsWith("|")) {
+          lineText = line.split("|").map(cell => cell.trim()).filter(Boolean).join(" · ");
         }
 
         const parts: any[] = [];
@@ -1087,18 +1090,9 @@ export default function App() {
                         <Badge className="text-[9px] font-bold bg-cyan-950/60 border border-cyan-800/40 text-cyan-400 tracking-wider font-mono-dash">
                           ✓ INTENT: {(activeItem.a.metadata?.retrieval_diagnostics?.intent || "CLINICAL_RAG").replace("_", " ")}
                         </Badge>
-                        <Badge className="text-[9px] font-bold bg-emerald-950/60 border border-emerald-800/40 text-emerald-400 tracking-wider font-mono-dash">
-                          CONF: {Math.round((activeItem.a.metadata?.retrieval_diagnostics?.intent_confidence || 0.98) * 100)}%
-                        </Badge>
                       </div>
                       <span className="text-[10px] text-slate-500 uppercase tracking-wider font-mono-dash block">
-                        Pipeline Standard Reference Profile: {
-                          ["DISEASE_CHAT","CLINICAL_GUIDELINE","RESEARCH_LITERATURE","SYMPTOM_CHAT"].includes(activeItem.a.metadata?.retrieval_diagnostics?.intent || "DRUG_CHAT")
-                            ? "ADA / ICMR / KDIGO / GINA Clinical Guidelines"
-                            : (activeItem.a.metadata?.retrieval_diagnostics?.intent || "") === "INTERACTION_CHECK"
-                            ? "FDA DDI / WHO Safety Authority"
-                            : formularyStandard === 'openFDA' ? 'FDA / DailyMed Library' : 'CDSCO Indian Pharmacopoeia'
-                        }
+                        Sources cited: {[...new Set(activeItem.a.citations.map(c => c.authority).filter(Boolean))].join(" / ") || "none"}
                       </span>
                     </div>
 
@@ -1385,62 +1379,10 @@ export default function App() {
                   </Card>
                 )}
 
-                {/* 3. Ingestion Track & Confidence */}
-                <div className="p-4 rounded-xl border border-[#1e293b]/60 bg-[#090e17] flex items-center justify-between gap-4 font-mono-dash text-[11px]">
-                  <div className="flex items-center gap-4">
-                    <span className="text-slate-500 uppercase tracking-wider font-bold">Pipeline Ingestion Track :</span>
-                    <div className="flex items-center gap-2.5">
-                      {["DISEASE_CHAT","CLINICAL_GUIDELINE","RESEARCH_LITERATURE","SYMPTOM_CHAT"].includes(activeItem.a.metadata?.retrieval_diagnostics?.intent || "DRUG_CHAT") ? (
-                        <>
-                          <span className="flex items-center gap-1 text-slate-300 bg-slate-900 border border-slate-800 px-2 py-0.5 rounded">
-                            <Folder className="h-3 w-3 text-cyan-500" /> ADA / ICMR
-                          </span>
-                          <span className="flex items-center gap-1 text-slate-300 bg-slate-900 border border-slate-800 px-2 py-0.5 rounded">
-                            <Folder className="h-3 w-3 text-cyan-500" /> KDIGO / GINA
-                          </span>
-                        </>
-                      ) : (
-                        <>
-                          <span className="flex items-center gap-1 text-slate-300 bg-slate-900 border border-slate-800 px-2 py-0.5 rounded">
-                            <Folder className="h-3 w-3 text-cyan-500" /> openFDA
-                          </span>
-                          <span className="flex items-center gap-1 text-slate-300 bg-slate-900 border border-slate-800 px-2 py-0.5 rounded">
-                            <Folder className="h-3 w-3 text-cyan-500" /> DailyMed
-                          </span>
-                        </>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Dynamic Confidence Score Indicator */}
-                  {activeItem && (
-                    <div className={`px-3 py-1 rounded-full border text-[10px] font-bold ${
-                      (activeItem.a.metadata?.retrieval_confidence || activeItem.a.metadata?.confidence || "Low").includes("★★★★★") || (activeItem.a.metadata?.retrieval_confidence || "") === "High"
-                        ? "text-emerald-400 border-emerald-900/60 bg-emerald-950/20"
-                        : (activeItem.a.metadata?.retrieval_confidence || activeItem.a.metadata?.confidence || "Low").includes("★★★") || (activeItem.a.metadata?.retrieval_confidence || "") === "Medium"
-                        ? "text-yellow-400 border-yellow-900/60 bg-yellow-950/20"
-                        : "text-rose-400 border-rose-900/60 bg-rose-950/20"
-                    }`}>
-                      RAG Pipeline Conf: {
-                        (() => {
-                          const conf = activeItem.a.metadata?.retrieval_confidence || activeItem.a.metadata?.confidence || "Low";
-                          if (conf.includes("★★★★★") || conf === "High") return "98.4%";
-                          if (conf.includes("★★★★") || conf === "Medium") return "84.1%";
-                          if (conf.includes("★★★")) return "70.5%";
-                          if (conf.includes("★★")) return "55.2%";
-                          if (conf.includes("★")) return "40.0%";
-                          return "35.0%";
-                        })()
-                      }
-                    </div>
-                  )}
-                  </div>
-                  
                   {/* CLINICAL AUDIT COMPONENT */}
                   <ClinicalAudit metadata={activeItem?.a.metadata} />
 
-                  {/* PHASE 3 PILLAR A EXPLAINABILITY TRUST CARD */}
-                  <TrustCard summary={(activeItem?.a.metadata?.retrieval_stats as any)?.explainability || activeItem?.a.metadata?.explainability} />
+                  <TrustCard citations={activeItem?.a.citations ?? []} />
 
                   {/* 4. Sources Referenced Card List */}
                 <div className="space-y-3">

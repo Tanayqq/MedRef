@@ -49,7 +49,6 @@ export interface AnswerResponse {
     };
     identity_profile?: any;
     zero_parametric_guard_triggered?: boolean;
-    explainability?: any;
     conflict_resolution?: any;
     section_status?: Record<string, Record<string, {
       status: string;

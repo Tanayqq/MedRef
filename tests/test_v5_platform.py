@@ -65,7 +65,7 @@ def test_zero_parametric_guard():
     assert is_valid is False
     assert "No Authoritative Evidence Found" in audit_text
     assert "DailyMed" in audit_text
-    assert "CDSCO" in audit_text
+    assert "KDIGO" not in audit_text  # only sources that MedRef really holds
 
 def test_conflict_engine():
     doc1 = ReferenceDocument(id="1", content="FDA approved drug X", source="DailyMed", metadata={"authority": "FDA"})
