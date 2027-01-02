@@ -1,8 +1,10 @@
+import os
+
 from qdrant_client import QdrantClient
 from collections import defaultdict
 
-QDRANT_URL = 'https://b92d5ef7-a1fe-429b-86e0-67cb239dd428.us-west-1-0.aws.cloud.qdrant.io'
-QDRANT_API_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhY2Nlc3MiOiJtIiwic3ViamVjdCI6ImFwaS1rZXk6MmI0NTYzY2YtNTQyOC00NDdiLWE2ZDUtYjY2YmFkNjBiYTM0In0.BODxwJ_pzKQprCOosZZcLRtrQ510diLNfOSVAtyu62U'
+QDRANT_URL = os.environ['QDRANT_URL']
+QDRANT_API_KEY = os.environ.get('QDRANT_API_KEY')
 
 client = QdrantClient(url=QDRANT_URL, api_key=QDRANT_API_KEY)
 

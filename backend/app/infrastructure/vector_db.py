@@ -1,3 +1,8 @@
+import gzip
+import json
+from pathlib import Path
+
+import numpy as np
 from qdrant_client import QdrantClient
 from qdrant_client.models import Filter, FieldCondition, MatchValue, MatchAny, Prefetch, models
 from typing import List, Dict, Any, Optional
@@ -6,6 +11,29 @@ from app.domain.models import ReferenceDocument
 import structlog
 
 logger = structlog.get_logger()
+
+def _stored_drug_names(name: str) -> List[str]:
+    """Ingestion stores "Insulin aspart"; older data may hold "Insulin Aspart". Match both."""
+    name = name.strip()
+    return list(dict.fromkeys([name.capitalize(), name.title()]))
+
+
+BUILT_IN_DATA = Path(__file__).resolve().parents[2] / "built_in_data"
+
+
+def _built_in_client(collection_name: str) -> QdrantClient:
+    """The drug labels that ship with the app, held in memory."""
+    with gzip.open(BUILT_IN_DATA / "labels.json.gz", "rt", encoding="utf-8") as f:
+        payloads = json.load(f)
+    vectors = np.load(BUILT_IN_DATA / "vectors.npy").astype("float32")
+    client = QdrantClient(":memory:")
+    client.create_collection(
+        collection_name,
+        vectors_config={"dense": models.VectorParams(size=vectors.shape[1], distance=models.Distance.COSINE)},
+    )
+    client.upload_collection(collection_name, vectors={"dense": vectors}, payload=payloads, ids=[p["chunk_id"] for p in payloads])
+    return client
+
 
 class QdrantAdapter(VectorDatabaseProtocol):
     """
@@ -16,27 +44,21 @@ class QdrantAdapter(VectorDatabaseProtocol):
         client: Optional[QdrantClient] = None,
         mode: str = "server",
         path: str = "./qdrant_data",
-        url: str = "https://b92d5ef7-a1fe-429b-86e0-67cb239dd428.us-west-1-0.aws.cloud.qdrant.io", 
-        api_key: str = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhY2Nlc3MiOiJtIiwic3ViamVjdCI6ImFwaS1rZXk6MmI0NTYzY2YtNTQyOC00NDdiLWE2ZDUtYjY2YmFkNjBiYTM0In0.BODxwJ_pzKQprCOosZZcLRtrQ510diLNfOSVAtyu62U", 
+        url: str = "http://localhost:6333",
+        api_key: str = "",
         collection_name: str = "openfda_labels"
     ):
-        CLOUD_URL = "https://b92d5ef7-a1fe-429b-86e0-67cb239dd428.us-west-1-0.aws.cloud.qdrant.io"
-        CLOUD_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhY2Nlc3MiOiJtIiwic3ViamVjdCI6ImFwaS1rZXk6MmI0NTYzY2YtNTQyOC00NDdiLWE2ZDUtYjY2YmFkNjBiYTM0In0.BODxwJ_pzKQprCOosZZcLRtrQ510diLNfOSVAtyu62U"
-
         if client:
             self.client = client
         elif mode == "local":
             self.client = QdrantClient(path=path)
         else:
             try:
-                final_url = url if ("cloud.qdrant.io" in (url or "")) else CLOUD_URL
-                final_key = api_key if api_key else CLOUD_KEY
-                c_test = QdrantClient(url=final_url, api_key=final_key, prefer_grpc=False, timeout=5.0)
-                c_test.get_collections()
-                self.client = c_test
+                self.client = QdrantClient(url=url, api_key=api_key or None, prefer_grpc=False, timeout=5.0)
+                self.client.get_collections()
             except Exception as e:
-                logger.warning("Qdrant cloud connection failed or 404, falling back to local Qdrant storage", error=str(e), path=path)
-                self.client = QdrantClient(path=path)
+                logger.warning("Qdrant server not reachable, using the built-in data", error=str(e))
+                self.client = _built_in_client(collection_name)
         
         self.collection_name = collection_name
         
@@ -61,6 +83,8 @@ class QdrantAdapter(VectorDatabaseProtocol):
         
         conditions = []
         for key, value in filters.items():
+            if key == "drug_name" and isinstance(value, str):
+                value = _stored_drug_names(value)
             if isinstance(value, list):
                 # Use MatchAny for list/OR logic in Qdrant keyword payloads
                 conditions.append(FieldCondition(key=key, match=models.MatchAny(any=value)))
@@ -101,16 +125,7 @@ class QdrantAdapter(VectorDatabaseProtocol):
                     )
                     return self._map_results(search_result.points)
                 except Exception:
-                    try:
-                        search_result = self.client.query_points(
-                            collection_name=self.collection_name,
-                            query=query_vector,
-                            using="dense",
-                            limit=top_k
-                        )
-                        return self._map_results(search_result.points)
-                    except Exception:
-                        return []
+                    return []  # never retry without the filter: it could return another drug's label
             logger.warning("Vector search encountered error, returning empty list", error=str(e))
             return []
 
@@ -163,11 +178,7 @@ class QdrantAdapter(VectorDatabaseProtocol):
                     search_result = _execute(qdrant_filter)
                     return self._map_results(search_result.points)
                 except Exception:
-                    try:
-                        search_result = _execute(None)
-                        return self._map_results(search_result.points)
-                    except Exception:
-                        return []
+                    return []  # never retry without the filter: it could return another drug's label
             logger.warning("Hybrid search encountered error, returning empty list", error=str(e))
             return []
 
@@ -177,11 +188,9 @@ class QdrantAdapter(VectorDatabaseProtocol):
         Guarantees retrieval of chunks for the given drug + section list.
         Used to force-populate required UI cards (Dosing, Interactions, Warnings, Overview).
         Returns a flat list of ReferenceDocuments with score=1.0 (exact match marker).
-        Drug names are stored as Title Case in Qdrant (e.g. 'Albuterol'), so we normalize.
         """
         results = []
-        # Drug names stored as Title Case in Qdrant
-        drug_title = drug_name.strip().title()
+        drug_names = _stored_drug_names(drug_name)
         
         # Query in batches of sections to avoid Qdrant filter size limits
         batch_size = 10
@@ -189,7 +198,7 @@ class QdrantAdapter(VectorDatabaseProtocol):
             section_batch = canonical_sections[i:i+batch_size]
             qdrant_filter = Filter(
                 must=[
-                    FieldCondition(key="drug_name", match=MatchValue(value=drug_title)),
+                    FieldCondition(key="drug_name", match=MatchAny(any=drug_names)),
                     FieldCondition(key="canonical_section", match=MatchAny(any=section_batch))
                 ]
             )
@@ -252,10 +261,10 @@ class QdrantAdapter(VectorDatabaseProtocol):
         Retrieves all available chunks for a given drug regardless of section key.
         Guarantees complete coverage across all 4 UI categories.
         """
-        drug_title = drug_name.strip().title()
+        drug_names = _stored_drug_names(drug_name)
         qdrant_filter = Filter(
             must=[
-                FieldCondition(key="drug_name", match=MatchValue(value=drug_title))
+                FieldCondition(key="drug_name", match=MatchAny(any=drug_names))
             ]
         )
         try:
