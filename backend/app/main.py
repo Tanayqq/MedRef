@@ -1,3 +1,10 @@
+import ctypes
+import sys
+
+if sys.platform == "linux":
+    # M_ARENA_MAX: glibc otherwise keeps freed memory per thread, over 100 MB with a few parallel questions
+    ctypes.CDLL(None).mallopt(-8, 2)
+
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from app.api.router import router

@@ -12,27 +12,74 @@ import structlog
 
 logger = structlog.get_logger()
 
+# Sold only in combination, so the combination's label is the right one.
+ONLY_IN_COMBINATION = {
+    "piperacillin": "piperacillin tazobactam",
+    "sacubitril": "sacubitril valsartan",
+    "sulfamethoxazole": "trimethoprim sulfamethoxazole",
+}
+
+
 def _stored_drug_names(name: str) -> List[str]:
     """Ingestion stores "Insulin aspart"; older data may hold "Insulin Aspart". Match both."""
-    name = name.strip()
+    name = name.strip().replace("_", " ")
+    name = ONLY_IN_COMBINATION.get(name.lower(), name)
     return list(dict.fromkeys([name.capitalize(), name.title()]))
 
 
 BUILT_IN_DATA = Path(__file__).resolve().parents[2] / "built_in_data"
 
 
-def _built_in_client(collection_name: str) -> QdrantClient:
-    """The drug labels that ship with the app, held in memory."""
-    with gzip.open(BUILT_IN_DATA / "labels.json.gz", "rt", encoding="utf-8") as f:
-        payloads = json.load(f)
-    vectors = np.load(BUILT_IN_DATA / "vectors.npy").astype("float32")
-    client = QdrantClient(":memory:")
-    client.create_collection(
-        collection_name,
-        vectors_config={"dense": models.VectorParams(size=vectors.shape[1], distance=models.Distance.COSINE)},
-    )
-    client.upload_collection(collection_name, vectors={"dense": vectors}, payload=payloads, ids=[p["chunk_id"] for p in payloads])
-    return client
+class BuiltInLabels(QdrantClient):
+    """
+    The drug labels that ship with the app, held in memory and stored in id order (the order Qdrant returns).
+    A lookup reads only that drug's passages. Qdrant's own in-memory mode reads all of them every time and
+    needs far more memory, which does not fit Render's free server (512 MB, a tenth of a CPU).
+    """
+    def __init__(self, collection_name: str):
+        super().__init__(":memory:")
+        self._name = collection_name
+        with gzip.open(BUILT_IN_DATA / "labels.json.gz", "rt", encoding="utf-8") as f:
+            self._rows = json.load(f)
+        self._vectors = np.load(BUILT_IN_DATA / "vectors.npy").astype("float32")
+        self._vectors /= np.linalg.norm(self._vectors, axis=1, keepdims=True)
+        self._by_drug: Dict[str, List[int]] = {}
+        for i, row in enumerate(self._rows):
+            self._by_drug.setdefault(row["drug_name"], []).append(i)
+
+    def stats(self) -> Dict[str, float]:
+        drugs, passages = len(self._by_drug), len(self._rows)
+        sections = len({(row["drug_name"], row["canonical_section"]) for row in self._rows})
+        return {"drugs": drugs, "passages": passages, "avg_sections": round(sections / drugs, 1), "avg_chunks": round(passages / drugs, 1)}
+
+    def _matches(self, query_filter: Optional[Filter]) -> List[int]:
+        wanted = {c.key: getattr(c.match, "any", None) or [c.match.value] for c in (query_filter.must if query_filter else [])}
+        drugs = wanted.pop("drug_name", self._by_drug)
+        found = sorted(i for drug in drugs for i in self._by_drug.get(drug, []))
+        return [i for i in found if all(self._rows[i].get(key) in values for key, values in wanted.items())]
+
+    def query_points(self, collection_name, query=None, query_filter=None, limit=10, **options):
+        if collection_name != self._name or "prefetch" in options:
+            return super().query_points(collection_name, query=query, query_filter=query_filter, limit=limit, **options)
+        found = self._matches(query_filter)
+        query = np.asarray(query, dtype="float32")
+        scores = self._vectors[found] @ (query / np.linalg.norm(query))
+        best = np.argsort(-scores, kind="stable")[:limit]
+        return models.QueryResponse(points=[
+            models.ScoredPoint(id=self._rows[found[b]]["chunk_id"], version=0, score=float(scores[b]), payload=dict(self._rows[found[b]]))
+            for b in best
+        ])
+
+    def scroll(self, collection_name, scroll_filter=None, limit=10, **options):
+        if collection_name != self._name:
+            return super().scroll(collection_name, scroll_filter=scroll_filter, limit=limit, **options)
+        rows = [self._rows[i] for i in self._matches(scroll_filter)[:limit]]
+        return [models.Record(id=row["chunk_id"], payload=dict(row)) for row in rows], None
+
+    def count(self, collection_name, count_filter=None, **options):
+        if collection_name != self._name:
+            return super().count(collection_name, count_filter=count_filter, **options)
+        return models.CountResult(count=len(self._matches(count_filter)))
 
 
 class QdrantAdapter(VectorDatabaseProtocol):
@@ -58,7 +105,7 @@ class QdrantAdapter(VectorDatabaseProtocol):
                 self.client.get_collections()
             except Exception as e:
                 logger.warning("Qdrant server not reachable, using the built-in data", error=str(e))
-                self.client = _built_in_client(collection_name)
+                self.client = BuiltInLabels(collection_name)
         
         self.collection_name = collection_name
         
