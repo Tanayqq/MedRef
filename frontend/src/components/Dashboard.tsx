@@ -5,8 +5,8 @@ import { API_BASE_URL } from '../services/api';
 interface DashboardMetrics {
   total_drugs: number;
   total_chunks: number;
-  complete: number;
-  incomplete: number;
+  complete: number | null;
+  incomplete: number | null;
   avg_sections: number;
   avg_chunks: number;
   corpus_version: string;
@@ -51,7 +51,7 @@ export function Dashboard() {
     );
   }
 
-  const completenessRatio = metrics.total_drugs > 0 
+  const completenessRatio = metrics.complete !== null && metrics.total_drugs > 0 
     ? (metrics.complete / metrics.total_drugs) * 100 
     : 0;
 
@@ -86,6 +86,7 @@ export function Dashboard() {
           borderClass="border-cyan-900/50"
           bgClass="bg-cyan-950/10"
         />
+        {metrics.complete !== null && metrics.incomplete !== null && (<>
         <MetricCard 
           title="Complete Profiles" 
           value={metrics.complete} 
@@ -100,6 +101,7 @@ export function Dashboard() {
           borderClass="border-yellow-900/50"
           bgClass="bg-yellow-950/10"
         />
+        </>)}
         <MetricCard 
           title="Total Chunks" 
           value={metrics.total_chunks.toLocaleString()} 
@@ -113,6 +115,7 @@ export function Dashboard() {
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         
         {/* Completeness Progress */}
+        {metrics.complete !== null && (
         <div className="p-5 rounded-xl border border-slate-800 bg-[#090e17] flex flex-col gap-5">
           <div className="flex items-center gap-2 text-sm font-bold text-slate-300 uppercase tracking-wider font-mono-dash">
             <Activity className="h-4 w-4 text-slate-500" /> Average Completeness
@@ -136,6 +139,7 @@ export function Dashboard() {
             </div>
           </div>
         </div>
+        )}
 
         {/* Authorities Breakdown */}
         <div className="p-5 rounded-xl border border-slate-800 bg-[#090e17] flex flex-col gap-5">

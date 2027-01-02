@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends
 from app.domain.models import MedicalQuery, AnswerResponse
 from app.usecases.rag_usecase import ProcessClinicalQueryUseCase
+from app.infrastructure.vector_db import BuiltInLabels
 from app.api.dependencies import get_llm_provider, get_vector_db, get_embedding_model, get_cross_encoder
 import structlog
 import os
@@ -86,6 +87,19 @@ def health_check():
 
 @router.get("/dashboard")
 def get_dashboard(usecase: ProcessClinicalQueryUseCase = Depends(get_usecase)):
+    if isinstance(usecase.vector_db.client, BuiltInLabels):
+        stats = usecase.vector_db.client.stats()
+        return {
+            "total_drugs": stats["drugs"],
+            "total_chunks": stats["passages"],
+            "complete": None,  # the built-in data has labels only, no drug profiles
+            "incomplete": None,
+            "avg_sections": stats["avg_sections"],
+            "avg_chunks": stats["avg_chunks"],
+            "corpus_version": "built-in",
+            "authorities": {"DailyMed": stats["drugs"], "openFDA": 0}
+        }
+
     # In the future, this should pull from a live metrics DB or the CORPUS_REPORT.md file.
     # For now, we query the registry for actual indexed drugs and mock the rest until the ingestion pipeline saves live metrics files persistently.
     try:
@@ -162,6 +176,18 @@ def get_corpus_stats(usecase: ProcessClinicalQueryUseCase = Depends(get_usecase)
     total chunks, clinical profiles count, and brand aliases count.
     Check: GET /api/v1/corpus/stats
     """
+    if isinstance(usecase.vector_db.client, BuiltInLabels):
+        stats = usecase.vector_db.client.stats()
+        return {
+            "version": "built-in",
+            "drugs": stats["drugs"],
+            "chunks": stats["passages"],
+            "profiles": 0,
+            "aliases": 0,
+            "last_updated": None,
+            "authorities": {"DailyMed": stats["passages"], "FDA": 0, "CDSCO": 0, "RxNorm": 0}
+        }
+
     try:
         total_drugs = usecase.profile_store.client.count(
             collection_name=usecase.profile_store.registry_col,
