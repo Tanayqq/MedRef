@@ -59,7 +59,9 @@ class GroqProvider(LLMProviderProtocol):
                     if not (content or "").strip():
                         raise RuntimeError("empty answer")
                     # gpt-oss may cite as 【1】 or 【1†source】; the citation checks read [1]
-                    return re.sub(r"【(\d+)[^】]*】", r"[\1]", content)
+                    content = re.sub(r"【(\d+)[^】]*】", r"[\1]", content)
+                    # It also writes "Co\u2011Administration Risks", a heading the website would not find
+                    return content.replace("\u2011", "-").replace("\u202f", " ")
                 except groq.RateLimitError as e:
                     last_exception = e
                     wait_time = float(e.response.headers.get("retry-after") or 5.0)

@@ -121,10 +121,10 @@ def test_next_model_answers_when_the_first_is_busy_or_silent(monkeypatch):
         if model.endswith("120b"):
             response = httpx.Response(429, headers={"retry-after": "40"}, request=httpx.Request("POST", "https://test"))
             raise groq.RateLimitError("busy", response=response, body=None)
-        return "Avoid.【2†source】"
+        return "#### Co\u2011Administration Risks\nAvoid 5\u202fmg.【2†source】"
 
     provider, tried = groq_with(busy)
-    assert provider.generate("question") == "Avoid.[2]"
+    assert provider.generate("question") == "#### Co-Administration Risks\nAvoid 5 mg.[2]"
     assert tried == ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]
 
     with pytest.raises(RuntimeError, match="No AI model answered"):
